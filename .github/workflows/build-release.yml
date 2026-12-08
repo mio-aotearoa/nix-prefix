@@ -9,6 +9,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   vm-test:
     runs-on: ubuntu-24.04
@@ -213,3 +216,97 @@ jobs:
             release-files/checksums-*.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-pages-cache:
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Prepare temporary custom store directories
+        run: |
+          sudo mkdir -p /data/data/com.termux/files/nix/{store,var/nix,var/log/nix}
+          sudo chown -R "$(id -u):$(id -g)" /data/data/com.termux/files
+
+      - name: Download aarch64 release artifact
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nix-termux-installer-aarch64-bionic-armv8.2-a-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Prepare Pages cache signing key
+        env:
+          NIX_CACHE_PRIV_KEY: ${{ secrets.NIX_CACHE_PRIV_KEY }}
+        run: |
+          if [ -z "$NIX_CACHE_PRIV_KEY" ]; then
+            echo "::error::Secret NIX_CACHE_PRIV_KEY is not set. Generate one with:"
+            echo "  nix key generate-secret --key-name ${GITHUB_REPOSITORY_OWNER}.github.io-1"
+            exit 1
+          fi
+          KEY_FILE="$(mktemp)"
+          chmod 600 "$KEY_FILE"
+          printf '%s\n' "$NIX_CACHE_PRIV_KEY" > "$KEY_FILE"
+          PUB_KEY="$(nix key convert-secret-to-public < "$KEY_FILE")"
+          echo "KEY_FILE=$KEY_FILE" >> "$GITHUB_ENV"
+          echo "PUB_KEY=$PUB_KEY" >> "$GITHUB_ENV"
+
+      - name: Restore and export aarch64 Stage-2 closure
+        run: |
+          TARBALL="$(find artifacts -maxdepth 1 -name 'nix-termux-aarch64-bionic-armv8.2-a-*.tar.gz' -print -quit)"
+          test -n "$TARBALL"
+          bash scripts/export-pages-cache.sh aarch64 "$PWD/public" "$TARBALL"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+          include-hidden-files: true
+
+      - name: Remove cache signing key
+        if: always()
+        run: rm -f "${KEY_FILE:-}"
+
+  deploy-pages:
+    needs: build-pages-cache
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages-nix-cache
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages cache
+        id: deployment
+        uses: actions/deploy-pages@v5

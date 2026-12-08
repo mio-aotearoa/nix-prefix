@@ -7,7 +7,7 @@ Host and GitHub Actions builds (Stage-1 prefixed `nix-store` / `nix` CLI, Androi
 - **Substituter:** `https://prefix.cachix.org`
 - **Public key:** `prefix.cachix.org-1:kxW9psUOK2149rGlsQCQ3uD/17460lMtjZxMfOhV9o4=`
 - **Flake integration:** Configured in [`flake.nix`](../flake.nix) (`nixConfig.extra-substituters` / `extra-trusted-public-keys`).
-- **GitHub Actions:** [`.github/workflows/build-release.yml`](../.github/workflows/build-release.yml) uses `cachix/cachix-action@v15` with `secrets.CACHIX_AUTH_TOKEN` to pull and push build outputs.
+- **GitHub Actions:** [`.github/workflows/build-release.yml`](../.github/workflows/build-release.yml) uses `cachix/cachix-action@v17` with `secrets.CACHIX_AUTH_TOKEN` to pull and push build outputs.
 
 > **Note:** `prefix.cachix.org` advertises `StoreDir: /nix/store`, so it accelerates host/CI builds rather than on-device `/data/data/com.termux/files/nix/store` pulls.
 
@@ -15,7 +15,7 @@ Host and GitHub Actions builds (Stage-1 prefixed `nix-store` / `nix` CLI, Androi
 
 ## 2. On-Device Termux Substituter via GitHub Pages
 
-A Nix HTTP binary cache is purely static files (`nix-cache-info`, `<hash>.narinfo`, `nar/<hash>.nar.zst`). [`.github/workflows/pages-cache.yml`](../.github/workflows/pages-cache.yml) exports pure Stage-2 Bionic `/data/data/com.termux/files/nix/store` paths into a signed static zstd cache advertising `StoreDir: /data/data/com.termux/files/nix/store` and deploys it to GitHub Pages via `actions/deploy-pages`.
+A Nix HTTP binary cache is purely static files (`nix-cache-info`, `<hash>.narinfo`, `nar/<hash>.nar.zst`). [`.github/workflows/build-release.yml`](../.github/workflows/build-release.yml) exports pure Stage-2 Bionic `/data/data/com.termux/files/nix/store` paths into a signed static zstd cache advertising `StoreDir: /data/data/com.termux/files/nix/store` and deploys it to GitHub Pages via `actions/deploy-pages`. The cache job downloads the aarch64 release artifact and restores its store registration; it does not compile Stage 2 again.
 
 ### One-Time Setup
 
@@ -26,7 +26,7 @@ A Nix HTTP binary cache is purely static files (`nix-cache-info`, `<hash>.narinf
    ```
 2. Save the contents of `cache-priv-key.pem` in **GitHub Repository Settings → Secrets and variables → Actions → `NIX_CACHE_PRIV_KEY`**.
 3. Enable **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-4. Trigger **Deploy GitHub Pages Nix Substituter** (or push to `main`).
+4. Push to `main` or run **Build and Release** manually. The Pages cache is exported from the aarch64 Stage-2 release artifact.
 5. On Termux, add the published URL and public key (also served at `/public-key.txt`) to `/data/data/com.termux/files/nix/etc/nix/nix.conf`:
    ```ini
    extra-substituters = https://mio-aotearoa.github.io/nix-prefix
@@ -35,7 +35,7 @@ A Nix HTTP binary cache is purely static files (`nix-cache-info`, `<hash>.narinf
 
 > **Limits:** GitHub Pages has a 1 GB soft site limit — well suited for a curated starter Bionic closure. For a multi-GB full nixpkgs binary cache, use Cloudflare R2, S3, or Attic advertising `StoreDir: /data/data/com.termux/files/nix/store`.
 
-The Stage-2 build can exceed the standard GitHub-hosted Linux runner's 14 GB SSD allowance. Both cache-producing workflows therefore remove unused preinstalled Android, .NET, Haskell, and CodeQL payloads before installing Nix. They also set `max-jobs = 2` and `cores = 2`, limiting compiler concurrency on the runner's 16 GB of RAM.
+The Stage-2 build can exceed the standard GitHub-hosted Linux runner's 14 GB SSD allowance. The release workflow removes unused preinstalled Android, .NET, Haskell, and CodeQL payloads before installing Nix. It sets `max-jobs = 2` and `cores = 2`, limiting compiler concurrency on the runner's 16 GB of RAM. The separate Pages cache job restores the completed aarch64 release artifact and exports its registered store paths, so it spends its time on artifact transfer and cache generation instead of compiling Stage 2 again.
 
 ---
 

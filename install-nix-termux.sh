@@ -16,6 +16,9 @@ TERMUX_PREFIX="/data/data/com.termux/files"
 NIX_PREFIX="${TERMUX_PREFIX}/nix"
 CONF_DIR="${NIX_PREFIX}/etc/nix"
 TMP_DIR="${TERMUX_PREFIX}/usr/tmp/nix-install-$$"
+if [ -n "${LOCAL_TARBALL:-}" ] && [ "${LOCAL_TARBALL#/}" = "$LOCAL_TARBALL" ]; then
+    LOCAL_TARBALL="$PWD/$LOCAL_TARBALL"
+fi
 
 # Colors for output
 RED='\033[0;31m'
@@ -49,9 +52,16 @@ if [ ! -d "${TERMUX_PREFIX}" ]; then
 fi
 
 ARCH=$(uname -m)
-SUPPORTED_ARCHS=("aarch64" "armv7l" "x86_64" "i686")
-if [[ ! " ${SUPPORTED_ARCHS[*]} " =~ " ${ARCH} " ]]; then
-    die "Unsupported architecture: $ARCH. Supported: ${SUPPORTED_ARCHS[*]}"
+RELEASE_ARCHS=("aarch64" "x86_64")
+RELEASE_ARCH_SUPPORTED=0
+for release_arch in "${RELEASE_ARCHS[@]}"; do
+    if [ "$ARCH" = "$release_arch" ]; then
+        RELEASE_ARCH_SUPPORTED=1
+        break
+    fi
+done
+if [ "$RELEASE_ARCH_SUPPORTED" -eq 0 ] && [ -z "${LOCAL_TARBALL:-}" ]; then
+    die "No prebuilt release is published for $ARCH. Available release architectures: ${RELEASE_ARCHS[*]}. Set LOCAL_TARBALL to install a locally built archive."
 fi
 success "Environment check passed (${ARCH})"
 
