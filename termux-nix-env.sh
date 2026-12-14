@@ -5,6 +5,14 @@
 
 export TERMUX_PREFIX="/data/data/com.termux/files"
 export NIX_PREFIX="$TERMUX_PREFIX/nix"
+
+# The Termux app sets PREFIX=$TERMUX_PREFIX/usr in the shell it starts. Set it
+# here for shells that a Home Manager activation or a wrapper starts without
+# the Termux login environment. Termux:API, termux-am and the add-on scripts
+# use $PREFIX.
+if [ -z "${PREFIX:-}" ] && [ -d "$TERMUX_PREFIX/usr/bin" ]; then
+    export PREFIX="$TERMUX_PREFIX/usr"
+fi
 export NIX_STORE_DIR="$NIX_PREFIX/store"
 export NIX_STATE_DIR="$NIX_PREFIX/var/nix"
 export NIX_CONF_DIR="$NIX_PREFIX/etc/nix"

@@ -36,6 +36,10 @@
           mkTargetSystem
           mkTermuxPkgs
           ;
+
+        # Termux:API / Termux:GUI helpers (shims + doctor scripts).
+        # Usage: nix-prefix.lib.termuxIntegration.mkTermuxApiTools pkgs
+        termuxIntegration = import ./home-manager/termux-integration.nix { inherit lib; };
       };
 
       # Reusable Home Manager module for Termux

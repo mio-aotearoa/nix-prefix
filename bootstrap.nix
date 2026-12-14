@@ -34,6 +34,7 @@ let
   inherit (pkgs) lib;
   platforms = import ./platforms.nix { inherit lib; };
   inherit (platforms) supportedArchs androidAarch64GccArch;
+  termuxIntegration = import ./home-manager/termux-integration.nix { inherit lib; };
 
   termuxPrefix = "/data/data/com.termux/files";
   nixPrefix = "${termuxPrefix}/nix";
@@ -313,6 +314,8 @@ let
       inetutilsTermux = mkInetutilsTermux targetPkgs;
       homeManagerTermux = mkHomeManagerTermux targetPkgs;
       termuxHomeManagerInit = mkTermuxHomeManagerInit targetPkgs;
+      termuxApiTools = termuxIntegration.mkTermuxApiTools targetPkgs;
+      termuxGuiTools = termuxIntegration.mkTermuxGuiTools targetPkgs { };
 
       # dramforever's exact stdenv stage walk via __bootPackages.stdenv:
       # Including every stdenv stage ensures that building future packages in the
@@ -336,6 +339,9 @@ let
           nixBoot
           homeManagerTermux
           termuxHomeManagerInit
+          termuxApiTools.doctor
+          termuxGuiTools.doctor
+          termuxGuiTools.helloBin
           targetPkgs.bashInteractive
           targetPkgs.coreutils
           targetPkgs.findutils
@@ -487,6 +493,8 @@ let
         chmod 644 "$CONF_DIR/termux-nix-env.sh"
         cp ./home-manager-termux.nix "$CONF_DIR/home-manager-termux.nix"
         chmod 644 "$CONF_DIR/home-manager-termux.nix"
+        cp ./termux-integration.nix "$CONF_DIR/termux-integration.nix"
+        chmod 644 "$CONF_DIR/termux-integration.nix"
 
         echo "Initializing Nix database..."
         export NIX_STORE_DIR="$STORE_DIR"
@@ -525,11 +533,18 @@ let
         echo "  termux-home-manager-init"
         echo "  home-manager switch"
         echo ""
+        echo "Optional Termux add-ons (install the apps from the same source as Termux):"
+        echo "  pkg install termux-api && termux-api-doctor"
+        echo "  pkg install python && pip install termuxgui && termux-gui-doctor --test"
+        echo ""
       '';
 
       envScript = pkgs.writeText "termux-nix-env.sh" (builtins.readFile ./termux-nix-env.sh);
       hmTermuxModule = pkgs.writeText "home-manager-termux.nix" (
         builtins.readFile ./home-manager/termux.nix
+      );
+      hmTermuxIntegrationModule = pkgs.writeText "termux-integration.nix" (
+        builtins.readFile ./home-manager/termux-integration.nix
       );
 
       # Enforce dramforever's pure Stage-2 invariant: installer tarballs MUST be
@@ -569,6 +584,7 @@ let
             chmod +x install.sh
             cp ${envScript} termux-nix-env.sh
             cp ${hmTermuxModule} home-manager-termux.nix
+            cp ${hmTermuxIntegrationModule} termux-integration.nix
 
             cat > README.txt << EOF
             Nix + Home Manager Pure Stage-2 Installer for Termux (${variantTag})
@@ -589,6 +605,11 @@ let
               4. Set up Home Manager:
                    termux-home-manager-init
                    home-manager switch
+
+            Optional Termux add-ons (apps and signing keys must match Termux):
+              Termux:API: pkg install termux-api, then termux-api-doctor
+              Termux:GUI: install the app, pkg install python,
+                          pip install termuxgui, then termux-gui-doctor --test
             EOF
 
             cd $out
@@ -636,6 +657,7 @@ in
     mkHomeManagerTermux
     mkTermuxHomeManagerInit
     makeStage2Installer
+    termuxIntegration
     supportedArchs
     androidAarch64GccArch
     platforms
