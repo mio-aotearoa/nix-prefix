@@ -8,6 +8,16 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      arch:
+        description: "Architecture to build (aarch64, x86_64, or all)"
+        required: false
+        default: "aarch64"
+        type: choice
+        options:
+          - aarch64
+          - x86_64
+          - all
 
 permissions:
   contents: read
@@ -47,6 +57,13 @@ jobs:
           nix build .#checks.x86_64-linux.vm-test -L --no-link
 
   build:
+    # aarch64 is the primary release (and the only arch used by the Pages cache).
+    # x86_64 is built on demand via workflow_dispatch to stay within the 6h job limit.
+    if: >-
+      (github.event_name == 'push' && matrix.arch == 'aarch64') ||
+      (github.event_name == 'pull_request' && matrix.arch == 'aarch64') ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.event.inputs.arch == 'all' || github.event.inputs.arch == matrix.arch))
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -219,7 +236,10 @@ jobs:
 
   build-pages-cache:
     needs: build
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.event_name == 'push') ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.event.inputs.arch == 'aarch64' || github.event.inputs.arch == 'all'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
