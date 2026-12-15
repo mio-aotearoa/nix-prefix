@@ -101,8 +101,12 @@ jobs:
       - name: LKL reads the Btrfs image
         run: nix build --print-build-logs "path:.#lkl-btrfs-image-test"
 
-      - name: Switch 2 NRO
-        run: nix build --print-build-logs "path:.#nx2linux-nro"
+      - name: Switch 2 NRO + SD-card layouts
+        run: |
+          set -eu
+          nix build --print-build-logs "path:.#nx2linux-nro"
+          nix build --print-build-logs "path:.#switch2-sd-card"
+          nix build --print-build-logs "path:.#switch2-sd-card-ext4"
 
   # Android APK: unfree SDK, long download. Manual or after the light jobs.
   termux-apk:

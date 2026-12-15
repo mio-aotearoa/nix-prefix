@@ -1,0 +1,141 @@
+# Build Switch 2 launcher + SD-card images and publish a rolling "nightly"
+# GitHub release. The Switch 2 SDK is x86_64-only. Use path:. (SHA-256 Git).
+#
+# Assets stay under GitHub's 2 GiB/file limit: the 4 GiB disk is four ~1 GiB
+# segments (root.000 … root.003), uploaded separately for Btrfs and ext4.
+name: Nightly Switch 2
+
+on:
+  schedule:
+    # 06:15 UTC daily
+    - cron: "15 6 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+concurrency:
+  group: nightly-switch2
+  cancel-in-progress: true
+
+jobs:
+  switch2:
+    name: build + nightly release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Free runner disk space
+        uses: jlumbroso/free-disk-space@54081f138730dfa15788a4634649fa91430754e6 # v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
+            extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: nix3a
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build Switch 2 NRO, SD cards, LKL check
+        run: |
+          set -eu
+          nix build --print-build-logs --out-link result-nro "path:.#nx2linux-nro"
+          nix build --print-build-logs --out-link result-sd-btrfs "path:.#switch2-sd-card"
+          nix build --print-build-logs --out-link result-sd-ext4 "path:.#switch2-sd-card-ext4"
+          nix build --print-build-logs --out-link result-lkl "path:.#lkl-btrfs-image-test"
+
+      - name: Stage release assets
+        run: |
+          set -eu
+          mkdir -p release-assets
+          cp -L result-nro/switch/NX2Linux/NX2Linux.nro release-assets/NX2Linux.nro
+
+          # Per-segment files (logical ~1 GiB each, often sparse). Do not upload
+          # a single 4 GiB archive (GitHub's per-asset limit is 2 GiB).
+          stage_segments() {
+            local src=$1 kind=$2
+            for seg in "$src"/switch/NX2Linux/disk/root.*; do
+              base=$(basename "$seg")
+              cp --sparse=always -L "$seg" "release-assets/switch2-${kind}-${base}"
+            done
+          }
+          stage_segments result-sd-btrfs btrfs
+          stage_segments result-sd-ext4 ext4
+
+          cat > release-assets/README-switch2.txt <<'EOF'
+          nix3a Switch 2 nightly
+
+          Copy onto a FAT32 SD card root (preserve paths):
+
+            switch/NX2Linux/NX2Linux.nro
+            switch/NX2Linux/disk/root.000
+            switch/NX2Linux/disk/root.001
+            switch/NX2Linux/disk/root.002
+            switch/NX2Linux/disk/root.003
+
+          Rename the downloaded segments accordingly, e.g.:
+
+            NX2Linux.nro              -> switch/NX2Linux/NX2Linux.nro
+            switch2-btrfs-root.000    -> switch/NX2Linux/disk/root.000
+            …
+
+          Prefer Btrfs (compress=zstd:3). The launcher falls back to ext4.
+          Use the switch2-ext4-root.NNN assets for the ext4 disk image.
+          EOF
+
+          (
+            cd release-assets
+            sha256sum NX2Linux.nro switch2-*-root.* > SHA256SUMS
+          )
+          ls -lh release-assets
+          df -h /
+
+      - name: Move rolling nightly tag
+        run: |
+          set -eu
+          git tag -f nightly
+          git push origin refs/tags/nightly --force
+
+      - name: Publish nightly release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: nightly
+          prerelease: true
+          make_latest: false
+          body: |
+            Rolling **nightly** Switch 2 build from `${{ github.sha }}`.
+
+            ## Install on the SD card (FAT32)
+
+            | Asset | Path on card |
+            | --- | --- |
+            | `NX2Linux.nro` | `switch/NX2Linux/NX2Linux.nro` |
+            | `switch2-btrfs-root.NNN` | `switch/NX2Linux/disk/root.NNN` |
+
+            Prefer Btrfs; use `switch2-ext4-root.NNN` if you need the ext4 image.
+            See `README-switch2.txt` and `SHA256SUMS`.
+          files: |
+            release-assets/NX2Linux.nro
+            release-assets/README-switch2.txt
+            release-assets/SHA256SUMS
+            release-assets/switch2-btrfs-root.*
+            release-assets/switch2-ext4-root.*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
