@@ -39,8 +39,10 @@ let
   ];
   platformPackages = lib.optionals (
     platform == "android-gvx"
-    || platform == "android-rootless"
-    || platform == "android-prefix"
+    || platform == "android-rootless-termux"
+    || platform == "android-rootless-app"
+    || platform == "android-prefix-termux"
+    || platform == "android-prefix-app"
     || platform == "ios-prefix"
     || platform == "switch2"
   ) [ pkgs.tree ];

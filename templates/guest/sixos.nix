@@ -2,13 +2,12 @@
 # `six-guest start` (a login as root does), look at them with `six-guest status`.
 #
 # nix3a calls this once per platform with:
-#   platform       cache: default | android-gvx | android-rootless | switch2 | ios | windows | linux
-#                  rebuild (nix-prefix): android-prefix | ios-prefix
+#   platform       cache / rebuild ids from nix3a.lib.allPlatforms
 #   extraPackages  platform extras from nix3a (e.g. Android bridge on android-gvx)
 #   options        platformOptions.<platform> from mkPackages
 #   user           { name, uid?, gid?, group?, home? } — default root
 # Same CPU can still differ: Android, Switch 2 and iOS are all aarch64.
-# "android" / "prefix" are platforms shorthands, not guest platform names.
+# Shorthands: android, android-rootless, android-prefix, prefix.
 #
 # Home-manager is standalone (no NixOS module): see home.nix / home-android.nix /
 # home-switch2.nix / home-prefix.nix.
@@ -23,7 +22,7 @@ pkgs:
 let
   inherit (pkgs) lib;
   # Non-root: user = { name = "n3a"; } or options.user (uid 1000, /home/n3a).
-  # Android nix-rootless wants a short home under /data/data/n.n3a/files/.
+  # android-rootless-app / android-prefix-app: short home under n.n3a.
   user' = user // (options.user or { });
   home = import ./mk-home.nix { inherit home-manager; } pkgs {
     inherit platform;
@@ -48,8 +47,10 @@ let
 
   platformPackages = lib.optionals (
     platform == "android-gvx"
-    || platform == "android-rootless"
-    || platform == "android-prefix"
+    || platform == "android-rootless-termux"
+    || platform == "android-rootless-app"
+    || platform == "android-prefix-termux"
+    || platform == "android-prefix-app"
     || platform == "ios-prefix"
     || platform == "switch2"
   ) [ pkgs.tree ];
@@ -108,7 +109,8 @@ nix3a.lib.mkGuest pkgs {
             printf '%s\n' \
               'platform=switch2' \
               'disk=switch/NX2Linux/disk/root.NNN' \
-              'fs=btrfs (zstd:3) then ext4' \
+              'default=switch2-sd-card (btrfs compress=zstd:3)' \
+              'optional=switch2-sd-card-ext4' \
               > /run/nix3a-switch2
           '')
         ];

@@ -4,7 +4,6 @@
   inputs = {
     nix3a.url = "github:mio-aotearoa/nixos-as-an-app";
     nixpkgs.follows = "nix3a/nixpkgs";
-    # Standalone home-manager (no NixOS). See home.nix, sixos.nix and plain.nix.
     home-manager.url = "github:nix-community/home-manager";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
   };
@@ -23,22 +22,20 @@
         "aarch64-linux"
       ];
 
-      # guestFor: pkgs → { platform, extraPackages, options, user } → guest
-      # Branch on platform; read platformOptions via `options`.
       sixos = import ./sixos.nix { inherit nix3a home-manager; };
       plain = import ./plain.nix { inherit nix3a home-manager; };
 
-      # Example: Android cache backends + optional nix-prefix rebuild track.
-      # Drop `platforms` to build everything. Shorthand "android" → gvx+rootless;
-      # "prefix" → android-prefix+ios-prefix.
+      # Example: Android cache backends (gvx + both rootless variants) and the
+      # own-app rebuild track. Shorthands: "android", "android-rootless",
+      # "android-prefix", "prefix".
       androidOnly = {
         platforms = [
           "android-gvx"
-          "android-rootless"
-          "android-prefix"
+          "android-rootless-termux"
+          "android-rootless-app"
+          "android-prefix-app"
         ];
-        platformOptions.android-rootless = {
-          # Short home so nix-rootless path patching fits under n.n3a.
+        platformOptions.android-rootless-app = {
           user.home = "/data/data/n.n3a/files/n/home";
         };
       };

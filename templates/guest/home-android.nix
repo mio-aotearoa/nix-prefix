@@ -1,6 +1,7 @@
-# Android home-manager config. Two backends share this file:
-#   android-gvx       gvx + Termux plugins (bridge, X11)
-#   android-rootless  nix-rootless in the app home (no bridge)
+# Android home-manager config (cache platforms):
+#   android-gvx                 gvx + Termux plugins (bridge, X11) in n.n3a
+#   android-rootless-termux     nix-rootless inside stock Termux
+#   android-rootless-app        nix-rootless inside the short-id n.n3a app
 {
   lib,
   pkgs,
@@ -11,33 +12,42 @@
   config = lib.mkMerge [
     (lib.mkIf (platform == "android-gvx") {
       home.packages = [
-        # Small X client so `termux-x11` has something to show (see TODO).
         pkgs.xorg.xeyes
       ];
 
       home.sessionVariables = {
-        # GuestBridge listens on the gvx NAT gateway; DISPLAY is set by the app
-        # too, but keep a default for shells that miss it.
         DISPLAY = ":0";
       };
 
       home.file.".config/nix3a/android".text = ''
-        Android guest tips (gvx backend):
+        Android guest tips (gvx backend, app id n.n3a):
           termux-battery-status
           termux-toast hello
           termux-x11   # then: xeyes
         Bridge env: GUEST_BRIDGE_HOST GUEST_BRIDGE_PORT GUEST_BRIDGE_TOKEN
+        Store: /nix/store (mapped by gvx); reuses cache.nixos.org
       '';
     })
 
-    (lib.mkIf (platform == "android-rootless") {
+    (lib.mkIf (platform == "android-rootless-termux") {
       home.file.".config/nix3a/android".text = ''
-        Android guest tips (nix-rootless backend, no gvx):
-          Install the aarch64 installer into a short path under the app, e.g.
-          /data/data/n.n3a/files/n — the application id is deliberately short
-          so patched store paths fit. Then:
+        Android nix-rootless on Termux (com.termux):
+          Install the aarch64 nix-rootless installer into the Termux files tree,
+          e.g. under $PREFIX or a short path you choose inside Termux home.
+          Then activate and use nix as usual. Store stays /nix/store (patched
+          in place); reuses cache.nixos.org. No gvx / guest-bridge.
+            nix3a-update   # after setting NIX3A_FLAKE
+      '';
+    })
+
+    (lib.mkIf (platform == "android-rootless-app") {
+      home.file.".config/nix3a/android".text = ''
+        Android nix-rootless in the nix3a app (application id n.n3a):
+          Short id so patched store paths fit under /data/data/n.n3a/files/….
+          Install into e.g. /data/data/n.n3a/files/n then:
             . /data/data/n.n3a/files/n/activate
             nix3a-update   # after setting NIX3A_FLAKE
+          Store: /nix/store (path-patched); reuses cache.nixos.org. No bridge.
       '';
     })
   ];

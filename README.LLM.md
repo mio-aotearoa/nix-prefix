@@ -19,8 +19,8 @@ NixOS userland as an ordinary application on devices that will not let you boot 
 ### Out of scope
 These are deliberate non-goals. Each host adapter has to cope with the guest as it is:
 
-- **A different store prefix on cache platforms.** Cache platforms keep binaries at `/nix/store` so `cache.nixos.org` works. Relocating the store invalidates that cache. If a host can't provide `/nix/store`, either the adapter maps it there, or you opt into a **rebuild platform** (`android-prefix` / `ios-prefix` via [nix-prefix](nix-prefix/)) that intentionally uses a custom `storeDir` and rebuilds the world.
-- **Rebuilding the world on cache platforms.** Cache guests do not recompile nixpkgs with different flags, patched glibc, alternative libc or musl, or custom-patched packages. If a package doesn't work under a host's kernel substitute, the fix goes into the host layer (the LKL, gVisor or UML side), not into the guest's packages. The rebuild platforms (`android-prefix`, `ios-prefix`) are the deliberate exception: they use nix-prefix's Bionic / custom-prefix bootstrap instead of `cache.nixos.org`.
+- **A different store prefix on cache platforms.** Cache platforms keep binaries at `/nix/store` so `cache.nixos.org` works. Relocating the store invalidates that cache. If a host can't provide `/nix/store`, either the adapter maps it there, or you opt into a **rebuild platform** (`android-prefix-termux`, `android-prefix-app`, `ios-prefix` via [nix-prefix](nix-prefix/)).
+- **Rebuilding the world on cache platforms.** Cache guests do not recompile nixpkgs with different flags, patched glibc, alternative libc or musl, or custom-patched packages. Fixes for kernel substitutes go in the host layer. Rebuild platforms are the deliberate exception (nix-prefix Bionic / custom `storeDir`).
 - **Compiling programs to WebAssembly.** The guest never runs wasm builds of its programs, and there is no wasm host target. Programs are ordinary `aarch64-linux` or `x86_64-linux` ELF binaries.
 - **Other architectures and ABIs.** `x86_64-linux` and `aarch64-linux` are the only supported guest architectures, because they are the ones whose binaries `cache.nixos.org` serves for nixpkgs. Anything without that cache (32-bit ARM or x86, RISC-V, LoongArch, big-endian targets and so on) is out of scope, as is building such a guest from source, which would break the cache-reuse scope above.
 - **Replacing sixos with systemd or NixOS modules.** The service layer is sixos and s6, as described above.
@@ -28,16 +28,23 @@ These are deliberate non-goals. Each host adapter has to cope with the guest as 
 ## Targets
 All upstream projects are pinned flake inputs (`flake = false`) changed only through `applyPatches`; the diffs live in `patches/<input>/` and are applied by `sources.nix`. Build on `x86_64-linux` with an aarch64 builder or binfmt/QEMU handler; build on `aarch64-linux` natively.
 
-| Target | Upstream input | Guest artifact | Compression | Output |
-| :-- | :-- | :-- | :-- | :-- |
-| Switch 2 | [NX2Linux](https://github.com/EreCore/NX2Linux) + [LKL](https://github.com/lkl/linux) | Btrfs segments `root.NNN` (ext4 also works) | **Btrfs zstd:3, read and write** (`patches/nx2linux/0002`) | `nx2linux-nro`, `switch2-sd-card`, `switch2-sd-card-ext4` |
-| Android (gvx) | [Termux](https://github.com/termux/termux-app) with Termux:API, Termux:GUI and Termux:X11 built in, + gvx | OCI archive | none (the APK is a zip) | `termux-apk`, `rungvx-android` (`platform` `android-gvx`, **cache**) |
-| Android (rootless) | [nix-rootless](https://tangled.org/superkenvery.tngl.sh/nix-rootless) | none (installer) | — | `nix-rootless-installer`, `nix-rootless-bundle` (`platform` `android-rootless`, **cache**) |
-| Android (prefix) | [nix-prefix](nix-prefix/) Termux Bionic | prefixed store | — | `nix-prefix-stage1`, `nix-prefix-termux-installer` (`platform` `android-prefix`, **rebuild**) |
-| iOS (prefix) | [nix-prefix](nix-prefix/) rootless `/var/jb/nix` | prefixed store | — | `nix-prefix-ios-toolkit` (`platform` `ios-prefix`, **rebuild**) |
-| iOS (UML) | Kernarium | Btrfs image `guest.btrfs` | **Btrfs zstd:3, read and write** | `nix3a-ios`, `kernarium-source` |
-| iOS (interpreter) | LinuxRunner | the same Btrfs image, imported from Files | **zstd Btrfs image, read by the app** | `nix3a-ios`, `linuxrunner-source` |
-| Windows | gvx | OCI archive with zstd layers | **zstd layers, NTFS/WOF on the layer cache** | `windows-amd64`, `windows-arm64` |
+`Platform` is the Nix identifier (`lib.allPlatforms` / `guestFor`’s `platform`).
+
+| Platform | Store | Cache | Target | Upstream / notes | Output |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| `default` | `/nix/store` | reuse `cache.nixos.org` | Shared aarch64 layouts | same guest userland | `rootfs-btrfs` (zstd:3), `rootfs-ext4`, `rootfs-dir`, `rootfs-oci`, … |
+| `switch2` | `/nix/store` | reuse `cache.nixos.org` | Switch 2 | [NX2Linux](https://github.com/EreCore/NX2Linux) + [LKL](https://github.com/lkl/linux); **default disk is Btrfs zstd:3** | `nx2linux-nro`, `switch2-sd-card` (default), `switch2-sd-card-ext4` (optional) |
+| `android-gvx` | `/nix/store` (via gvx) | reuse `cache.nixos.org` | Android gvx app `n.n3a` | Termux fork + API/GUI/X11 + gvx | `termux-apk`, `rungvx-android` |
+| `android-rootless-termux` | `/nix/store` (path-patched) | reuse `cache.nixos.org` | nix-rootless on Termux | [nix-rootless](https://tangled.org/superkenvery.tngl.sh/nix-rootless) in `com.termux` | `nix-rootless-installer`, `nix-rootless-bundle` |
+| `android-rootless-app` | `/nix/store` (path-patched) | reuse `cache.nixos.org` | nix-rootless own app | same installer under short id `n.n3a` | `nix-rootless-installer`, `nix-rootless-bundle` |
+| `android-prefix-termux` | `/data/data/com.termux/files/nix/store` | **rebuild the world** | Prefixed Nix on Termux | [nix-prefix](nix-prefix/) Bionic `armv8.2-a` | `nix-prefix-stage1`, `nix-prefix-termux-installer` |
+| `android-prefix-app` | `/data/data/n.n3a/files/nix/store` | **rebuild the world** | Prefixed Nix own app | nix-prefix bootstrap aimed at `n.n3a` | `nix-prefix-stage1`, `nix-prefix-bionic-hello` |
+| `ios` | `/nix/store` | reuse `cache.nixos.org` | iOS UML + interpreter | Kernarium + LinuxRunner | `nix3a-ios`, `kernarium-source`, `linuxrunner-source` |
+| `ios-prefix` | `/var/jb/nix/store` | **rebuild the world** | Rootless iOS prefixed Nix | [nix-prefix](nix-prefix/) iOS track | `nix-prefix-ios-toolkit` |
+| `windows` | `/nix/store` (via gvx) | reuse `cache.nixos.org` | Windows | gvx | `windows-amd64`, `windows-arm64` |
+| `linux` | `/nix/store` | reuse `cache.nixos.org` | Host Linux try | bubblewrap | `run-guest-dir`, `test-init` |
+
+Shorthands: `android` → gvx + both rootless; `android-rootless` → termux+app; `android-prefix` → termux+app; `prefix` → both android-prefix + `ios-prefix`. `lib.cachePlatforms` / `lib.rebuildPlatforms` list the two kinds.
 
 ```sh
 nix build 'path:.#rootfs-btrfs'          # four ordered 1 GiB segments of the 4 GiB Btrfs image
@@ -59,17 +66,20 @@ nix build 'path:.#kernarium-source'      # inspect any patched tree (also linuxr
 Use `path:.` for this repository: Nix's Git fetcher does not support its SHA-256 object format.
 
 ### Switch 2
-`nx2linux-nro` builds the NX2Linux 0.5.1 NRO with devkitA64 and libounce (fetched by digest from the pinned `devkitpro/devkita64` layers and libounce release) and the LKL kernel it embeds, then runs upstream's `check-elf.py`, `check-svc.py` and `check-release.sh`. `patches/nx2linux` removes the Arch Linux overlay and the KDE menu entries; the guest ships its own userland. Copy the contents of `switch2-sd-card` to the root of the card (FAT32). `patches/nx2linux/0002-btrfs-root.patch` turns Btrfs on in the embedded kernel (upstream had `CONFIG_BTRFS_FS=n`) and makes the launcher try Btrfs (`compress=zstd:3`, so new writes are compressed) and then ext4 on the root segments in `switch/NX2Linux/disk/`. The kernel build checks that the option was applied; `lkl-btrfs-image-test` shows that LKL's Btrfs reads the image (this needs at least 128 MiB of kernel memory; the launcher uses 128 or 256 MiB). Not run on a Switch 2.
+`nx2linux-nro` builds the NX2Linux 0.5.1 NRO with devkitA64 and libounce (fetched by digest from the pinned `devkitpro/devkita64` layers and libounce release) and the LKL kernel it embeds, then runs upstream's `check-elf.py`, `check-svc.py` and `check-release.sh`. `patches/nx2linux` removes the Arch Linux overlay and the KDE menu entries; the guest ships its own userland. **Default SD layout is compressed Btrfs:** `switch2-sd-card` is `mkfs.btrfs --compress zstd:3` segments; use `switch2-sd-card-ext4` only if you need ext4. Copy the contents of `switch2-sd-card` to the root of the card (FAT32). `patches/nx2linux/0002-btrfs-root.patch` turns Btrfs on in the embedded kernel (upstream had `CONFIG_BTRFS_FS=n`) and makes the launcher try Btrfs (`compress=zstd:3`, so new writes are compressed) and then ext4 on the root segments in `switch/NX2Linux/disk/`. The kernel build checks that the option was applied; `lkl-btrfs-image-test` shows that LKL's Btrfs reads the image (this needs at least 128 MiB of kernel memory; the launcher uses 128 or 256 MiB). Not run on a Switch 2.
 
 ### Android
-The application id is **`n.n3a`** (short on purpose): Android puts app files under `/data/data/<id>/…`, and the [nix-rootless](https://tangled.org/superkenvery.tngl.sh/nix-rootless) backend patches Nix store paths in place, so a long id would not fit. The two backends are separate guest platforms:
+Own-app tracks use application id **`n.n3a`** (short on purpose): Android puts files under `/data/data/<id>/…`, and path-patched or prefixed stores need short paths. Platforms:
 
-| Platform | Package | What it is |
-| :-- | :-- | :-- |
-| **`android-gvx`** | `termux-apk` | Full Linux guest (OCI + `librungvx.so`) with guest-bridge |
-| **`android-rootless`** | `nix-rootless-installer` (aarch64) | Nix in the app home without root, userns or proot; install under e.g. `/data/data/n.n3a/files/n` (no bridge) |
+| Platform | Store | Cache | What it is |
+| :-- | :-- | :-- | :-- |
+| **`android-gvx`** | `/nix/store` via gvx | reuse | Full Linux guest in `n.n3a` (`termux-apk` + bridge) |
+| **`android-rootless-termux`** | `/nix/store` patched | reuse | nix-rootless inside stock Termux |
+| **`android-rootless-app`** | `/nix/store` patched | reuse | nix-rootless inside `n.n3a` (e.g. `/data/data/n.n3a/files/n`) |
+| **`android-prefix-termux`** | `/data/data/com.termux/files/nix/store` | rebuild | nix-prefix Bionic on Termux |
+| **`android-prefix-app`** | `/data/data/n.n3a/files/nix/store` | rebuild | nix-prefix Bionic aimed at the `n.n3a` app |
 
-`platforms = [ "android" ]` is a shorthand for the two **cache** Android backends (`android-gvx`, `android-rootless`). The **rebuild** Android track is separate: `android-prefix` (nix-prefix / Termux Bionic at `/data/data/com.termux/files/nix`); use `platforms = [ "prefix" ]` for both rebuild tracks (`android-prefix` + `ios-prefix`). In the guest, `nix` works after store registration (gvx) or after `. …/activate` (rootless). `nix3a-update` rebuilds from `NIX3A_FLAKE` (or `~/.config/nix3a/flake`).
+Shorthands: `android`, `android-rootless`, `android-prefix`, `prefix` (see Targets table). In the guest, `nix` works after store registration (gvx), after `. …/activate` (rootless), or after the prefixed activate script (prefix). `nix3a-update` rebuilds from `NIX3A_FLAKE` (or `~/.config/nix3a/flake`).
 
 `patches/termux` forks Termux (`n.n3a`, so it installs next to the real one), drops the bootstrap download, and starts each session as `librungvx.so run -t -rootfs-volume guest-root nix3a/guest:latest /usr/bin/bash -l`. The first start imports the bundled archive with `rungvx load`; writes persist in the `guest-root` volume. Termux:API, Termux:GUI and Termux:X11 are built into that one APK as library modules (`patches/termux-plugins`, plugin sources from the `termux-api`, `termux-gui` and `termux-x11` flake inputs), so there are no plugin apps to install and no shared user id. The guest reaches them through a token-protected loopback relay in the app (`GuestBridge.java`): the guest's `am` and `termux-x11` (`guest-bridge/guest-bridge.c`) forward `am broadcast` socket extras and X11 connections, because the plugins' Unix sockets do not cross gvx's sandbox. The guest also has the `termux-*` commands of `termux-api-package`, and `DISPLAY=:0`; run `termux-x11` once to start the X server and open its window. Requires Android 11+ (API 30) on arm64; see gvx's `docs/components/android.md` for process and background limits. The failsafe session still opens `/system/bin/sh`. Building the APK accepts the [Android SDK license](https://developer.android.com/studio/terms) through `android_sdk.accept_license` in `launcher-packages.nix`. After changing Termux's Gradle files, refresh `termux-deps.json` with `nix build 'path:.#termux-apk.mitmCache.updateScript' && ./result` (the native build needs `/bin/sh` inside the script's bubblewrap sandbox: run it as `BWRAP_FLAGS="--symlink $(readlink -f /bin/sh) /bin/sh" ./result` on hosts that have one). Gradle 8.14 is used because AGP 8.13 breaks on Gradle 9.6 and later.
 
@@ -131,15 +141,11 @@ Use `six-guest status` to see active services and the path to their log. Use `si
 `nix flake init -t github:mio-aotearoa/nixos-as-an-app` writes a flake (`templates/guest`) that takes this repository as the input `nix3a` and keeps your configuration in your own repository:
 
 - `sixos.nix` / `plain.nix` branch on `platform` (packages and, for sixos, `android-display` on `android-gvx` and `switch2-layout` on `switch2`). nix3a passes the Android bridge in `extraPackages` only for `android-gvx`;
-- `home.nix` is the shared standalone home-manager config; `home-android.nix` covers `android-gvx` / `android-rootless`; `home-switch2.nix` covers Switch 2; `home-prefix.nix` covers the nix-prefix rebuild tracks;
-- `mk-home.nix` builds home-manager with `extraSpecialArgs.platform` so modules see which launcher they are for;
-- `flake.nix` pulls in `home-manager` and turns the guests into `packages.<system>` via `nix3a.lib.mkPackages` / `mkGuestPackages`.
+- `home.nix` is shared; `home-android.nix` covers gvx + both rootless variants; `home-switch2.nix` covers Switch 2 (default Btrfs zstd:3); `home-prefix.nix` covers Termux/app/iOS rebuild tracks;
+- `mk-home.nix` builds home-manager with `extraSpecialArgs.platform`;
+- `flake.nix` uses `nix3a.lib.mkPackages` / `mkGuestPackages`.
 
-A `guestFor` is `pkgs: { platform, extraPackages ? [ ], options ? { }, user ? { } }: guest`. The guest is single-user (`user`, default root); non-root is supported via `/etc/nix3a/user` and profile/`su`.
-
-**Cache vs rebuild platforms.** `lib.cachePlatforms` keep `/nix/store` and reuse `cache.nixos.org` (`default`, `android-gvx`, `android-rootless`, `switch2`, `ios`, `windows`, `linux`). `lib.rebuildPlatforms` are the nix-prefix tracks that use a custom store prefix and rebuild the world: `android-prefix` (Termux Bionic → `/data/data/com.termux/files/nix`) and `ios-prefix` (`/var/jb/nix`). `lib.allPlatforms` is both lists. Prefixed platforms do not produce Btrfs/OCI layouts; they expose `nix-prefix-*` packages instead. `lib.nixPrefix` re-exports nix-prefix's Bionic helpers (`mkTermuxPkgs`, …).
-
-nix3a calls guestFor once per enabled platform and builds a separate image/tree for each **cache** launcher that needs one. The bridge is only on `android-gvx`. Pass `platforms = [ "android-gvx" ];`, `[ "android" ]` (both cache Android backends), `[ "prefix" ]` (both rebuild tracks), or mix them. `platformOptions.android` / `.prefix` copy onto the specific backends when those keys are absent. Exported: `lib.mkGuest`, `lib.mkPlainGuest`, `lib.mkServices`, `lib.mkImage`, `lib.mkTargets`, `lib.platforms`, `lib.allPlatforms`, `lib.cachePlatforms`, `lib.rebuildPlatforms`, `lib.expandPlatforms`, `lib.expandPlatformOptions`, `lib.nixPrefix`. Tested: both template guests run in `run-guest-dir`; `checks.*.android-platforms` checks that the gvx guest has the bridge and that rootless and default do not.
+A `guestFor` is `pkgs: { platform, extraPackages ? [ ], options ? { }, user ? { } }: guest`. See the Targets table for every platform’s store path and cache vs rebuild. Prefixed platforms do not produce Btrfs/OCI layouts; they expose `nix-prefix-*` packages. `lib.nixPrefix` re-exports nix-prefix helpers. Exported: `mkGuest`, `mkPlainGuest`, `mkServices`, `mkImage`, `mkTargets`, `platforms`, `allPlatforms`, `cachePlatforms`, `rebuildPlatforms`, `expandPlatforms`, `expandPlatformOptions`, `nixPrefix`. `checks.*.android-platforms` asserts the bridge only on `android-gvx`.
 
 ## CI
 `.github/workflows/ci.yml` runs on every push to `main` and on pull requests. Use `path:.` in every Nix command: this repository's Git object format is SHA-256, which the `github:` flake fetcher does not support. Jobs use the [nix3a Cachix cache](https://app.cachix.org/organization/nix3a/cache/nix3a) (`CACHIX_AUTH_TOKEN` secret) and the flake's `nixConfig` substituter. The default job runs `nixfmt`, `nix flake check` (services, guest-bridge, plain-guest, every `*-source`) and both `test-init` flavors on x86_64 and aarch64 runners. A follow-on x86 job builds `rungvx`, the Windows bundle, the LKL Btrfs test and the Switch 2 NRO plus `switch2-sd-card` / `switch2-sd-card-ext4`; `termux-apk` builds on push and on workflow_dispatch. The **Nightly Switch 2** workflow (`.github/workflows/nightly-switch2.yml`) builds those Switch 2 artifacts on a schedule, on `main` pushes, and on `workflow_dispatch`, then publishes / updates the rolling GitHub release tagged `nightly` (NRO plus per-segment `root.NNN` files for Btrfs and ext4, each under GitHub’s 2 GiB asset limit).

@@ -110,20 +110,22 @@
       mkPlainGuest = pkgs: pkgs.callPackage ./plain-guest.nix { };
       # Two kinds of platform:
       #   cachePlatforms   — /nix/store + cache.nixos.org (no world rebuild)
-      #   rebuildPlatforms — nix-prefix custom storeDir (Bionic Termux / iOS)
-      # Same CPU can still differ (android-*, switch2 and ios are all aarch64).
-      # "android" / "prefix" are shorthands, not guest platform names.
+      #   rebuildPlatforms — nix-prefix custom storeDir (Bionic Termux / iOS / n.n3a)
+      # Android rootless + prefix each have Termux vs own-app (n.n3a) variants.
+      # "android" / "android-rootless" / "android-prefix" / "prefix" are shorthands.
       cachePlatforms = [
         "default"
         "android-gvx"
-        "android-rootless"
+        "android-rootless-termux"
+        "android-rootless-app"
         "switch2"
         "ios"
         "windows"
         "linux"
       ];
       rebuildPlatforms = [
-        "android-prefix"
+        "android-prefix-termux"
+        "android-prefix-app"
         "ios-prefix"
       ];
       allPlatforms = cachePlatforms ++ rebuildPlatforms;
@@ -136,32 +138,50 @@
             if p == "android" then
               [
                 "android-gvx"
-                "android-rootless"
+                "android-rootless-termux"
+                "android-rootless-app"
+              ]
+            else if p == "android-rootless" then
+              [
+                "android-rootless-termux"
+                "android-rootless-app"
+              ]
+            else if p == "android-prefix" then
+              [
+                "android-prefix-termux"
+                "android-prefix-app"
               ]
             else if p == "prefix" then
               [
-                "android-prefix"
+                "android-prefix-termux"
+                "android-prefix-app"
                 "ios-prefix"
               ]
             else
               [ p ]
           ) ps
         );
-      # platformOptions.android / .prefix copy onto specific backends when absent.
+      # Shared option bags copy onto specific backends when those keys are absent.
       expandPlatformOptions =
         opts:
         let
           androidShared = opts.android or { };
+          rootlessShared = opts.android-rootless or androidShared;
           prefixShared = opts.prefix or { };
+          androidPrefixShared = opts.android-prefix or prefixShared;
         in
         removeAttrs opts [
           "android"
+          "android-rootless"
+          "android-prefix"
           "prefix"
         ]
         // {
           android-gvx = opts.android-gvx or androidShared;
-          android-rootless = opts.android-rootless or androidShared;
-          android-prefix = opts.android-prefix or prefixShared;
+          android-rootless-termux = opts.android-rootless-termux or rootlessShared;
+          android-rootless-app = opts.android-rootless-app or rootlessShared;
+          android-prefix-termux = opts.android-prefix-termux or androidPrefixShared;
+          android-prefix-app = opts.android-prefix-app or androidPrefixShared;
           ios-prefix = opts.ios-prefix or prefixShared;
         };
       bridgePackages =
@@ -211,13 +231,19 @@
             // lib.optionalAttrs (want "android-gvx") {
               android-gvx = call aarch64 "android-gvx" (bridgePackages aarch64);
             }
-            // lib.optionalAttrs (want "android-rootless") {
-              android-rootless = call aarch64 "android-rootless" [ ];
+            // lib.optionalAttrs (want "android-rootless-termux") {
+              android-rootless-termux = call aarch64 "android-rootless-termux" [ ];
             }
-            // lib.optionalAttrs (want "android-prefix") {
-              # Template / options guest only; packages come from nix-prefix
-              # (custom storeDir + Bionic). Not used for Btrfs/OCI layouts.
-              android-prefix = call aarch64 "android-prefix" [ ];
+            // lib.optionalAttrs (want "android-rootless-app") {
+              android-rootless-app = call aarch64 "android-rootless-app" [ ];
+            }
+            // lib.optionalAttrs (want "android-prefix-termux") {
+              # Template guest only; packages from nix-prefix (Termux storeDir).
+              android-prefix-termux = call aarch64 "android-prefix-termux" [ ];
+            }
+            // lib.optionalAttrs (want "android-prefix-app") {
+              # Own-app prefix (/data/data/n.n3a/files/nix); not a disk image.
+              android-prefix-app = call aarch64 "android-prefix-app" [ ];
             }
             // lib.optionalAttrs (want "ios") {
               ios = call aarch64 "ios" [ ];
@@ -232,18 +258,19 @@
             // lib.optionalAttrs (want "linux") {
               linux = call pkgs "linux" [ ];
             };
-          # Layouts: only cache platforms (prefixed stores are not disk images).
+          # Layouts: only cache platforms that carry /nix/store guests.
           hasCacheGuest =
             guests ? default
             || guests ? "android-gvx"
-            || guests ? "android-rootless"
+            || guests ? "android-rootless-termux"
+            || guests ? "android-rootless-app"
             || guests ? switch2
             || guests ? ios
             || guests ? linux;
           layoutGuest =
             if hasCacheGuest then
-              guests.default or guests."android-gvx" or guests."android-rootless" or guests.switch2 or guests.ios
-                or guests.linux
+              guests.default or guests."android-gvx" or guests."android-rootless-termux"
+                or guests."android-rootless-app" or guests.switch2 or guests.ios or guests.linux
             else
               null;
           guestPackages =
@@ -430,17 +457,24 @@
                     extraPackages = bridgePackages aarch64;
                   };
                 }).tree;
-              rootlessTree =
+              rootlessTermuxTree =
                 (import ./guest-image.nix {
                   inherit pkgs;
-                  guest = mkGuest aarch64 { platform = "android-rootless"; };
+                  guest = mkGuest aarch64 { platform = "android-rootless-termux"; };
+                }).tree;
+              rootlessAppTree =
+                (import ./guest-image.nix {
+                  inherit pkgs;
+                  guest = mkGuest aarch64 { platform = "android-rootless-app"; };
                 }).tree;
             in
             pkgs.runCommand "android-platforms-check" { } ''
               test -x ${gvxTree}/usr/bin/am
               test -x ${gvxTree}/usr/bin/termux-x11
-              test ! -e ${rootlessTree}/usr/bin/am
-              test ! -e ${rootlessTree}/usr/bin/termux-x11
+              test ! -e ${rootlessTermuxTree}/usr/bin/am
+              test ! -e ${rootlessTermuxTree}/usr/bin/termux-x11
+              test ! -e ${rootlessAppTree}/usr/bin/am
+              test ! -e ${rootlessAppTree}/usr/bin/termux-x11
               test ! -e ${defaultTree}/usr/bin/am
               test ! -e ${defaultTree}/usr/bin/termux-x11
               touch $out

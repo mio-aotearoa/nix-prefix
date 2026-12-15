@@ -6,8 +6,10 @@
   enablePlatforms ? [
     "default"
     "android-gvx"
-    "android-rootless"
-    "android-prefix"
+    "android-rootless-termux"
+    "android-rootless-app"
+    "android-prefix-termux"
+    "android-prefix-app"
     "switch2"
     "ios"
     "ios-prefix"
@@ -24,11 +26,23 @@ let
       if p == "android" then
         [
           "android-gvx"
-          "android-rootless"
+          "android-rootless-termux"
+          "android-rootless-app"
+        ]
+      else if p == "android-rootless" then
+        [
+          "android-rootless-termux"
+          "android-rootless-app"
+        ]
+      else if p == "android-prefix" then
+        [
+          "android-prefix-termux"
+          "android-prefix-app"
         ]
       else if p == "prefix" then
         [
-          "android-prefix"
+          "android-prefix-termux"
+          "android-prefix-app"
           "ios-prefix"
         ]
       else
@@ -177,11 +191,10 @@ let
         lkl-nx2linux = lkl;
         nx2linux-nro = nro;
       };
-      # Copy the contents to the root of the SD card (FAT32). The disk is the
-      # Btrfs image (zstd:3), in 1 GiB segments root.000 ...
+      # Copy the contents to the root of the SD card (FAT32).
+      # Default: compressed Btrfs (zstd:3) segments. Ext4 is optional fallback.
       perGuest = lib.optionalAttrs (want "switch2") {
         switch2-sd-card = sdCard switch2Packages.rootfs-btrfs;
-        # The same with an ext4 disk, for comparison.
         switch2-sd-card-ext4 = sdCard switch2Packages.rootfs-ext4;
       };
     };
@@ -237,28 +250,33 @@ in
       # gvx guest (full Linux userland in the app).
       termux-apk = termuxApk;
     }
-    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-rootless") {
-      # nix-rootless installer for aarch64: Nix in the app home without root,
-      # userns or proot. Needs the short application id (n.n3a) so store paths
-      # fit under /data/data/n.n3a/files/....
-      nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
-      nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
-    }
+    //
+      lib.optionalAttrs
+        (
+          pkgs.stdenv.hostPlatform.isx86_64 && (want "android-rootless-termux" || want "android-rootless-app")
+        )
+        {
+          # Same installer; install path differs by platform (Termux vs n.n3a app).
+          nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
+          nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
+        }
     # nix-prefix: rebuild-the-world prefixed stores (not cache.nixos.org).
-    // lib.optionalAttrs (want "android-prefix" && pkgs.stdenv.hostPlatform.isLinux) (
-      let
-        np = inputs.nix-prefix.packages.${pkgs.stdenv.hostPlatform.system};
-      in
-      {
-        # Stage-1 host Nix targeting /data/data/com.termux/files/nix/store.
-        nix-prefix-stage1 = np.nix-stage1;
-        # Smoke-test Bionic aarch64 package (armv8.2-a).
-        nix-prefix-bionic-hello = np.bionic-hello-aarch64;
-        # Stage-2 installers must be built with the prefixed --store (build.sh);
-        # expose the attr for discoverability.
-        nix-prefix-termux-installer = np.termux-installer-aarch64;
-      }
-    )
+    //
+      lib.optionalAttrs
+        ((want "android-prefix-termux" || want "android-prefix-app") && pkgs.stdenv.hostPlatform.isLinux)
+        (
+          let
+            np = inputs.nix-prefix.packages.${pkgs.stdenv.hostPlatform.system};
+          in
+          {
+            nix-prefix-stage1 = np.nix-stage1;
+            nix-prefix-bionic-hello = np.bionic-hello-aarch64;
+          }
+          // lib.optionalAttrs (want "android-prefix-termux") {
+            # Stage-2 for /data/data/com.termux/files/nix (build.sh + prefixed --store).
+            nix-prefix-termux-installer = np.termux-installer-aarch64;
+          }
+        )
     // lib.optionalAttrs (want "ios-prefix") {
       # Rootless iOS toolkit (/var/jb/nix). Native Mach-O closure still blocked;
       # installer + validators are what we can ship from Linux/Darwin hosts.
