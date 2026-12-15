@@ -63,6 +63,28 @@
       url = "github:mxhm11cr/LinuxRunner/f97a5264a55344002222c26d5fa8732aac3c6f6c";
       flake = false;
     };
+    # LinuxRunner pins these as Git submodules; fetch only the checked-out
+    # trees so the multi-million-object Linux history is not part of the input.
+    linuxrunner-glslang = {
+      url = "github:KhronosGroup/glslang/a57276bf558f5cf94d3a9854ebdf5a2236849a5a";
+      flake = false;
+    };
+    linuxrunner-libapps = {
+      url = "github:ish-app/libapps/b8cacae35e5b11d64bb736a053921c16ca7faf9e";
+      flake = false;
+    };
+    linuxrunner-libarchive = {
+      url = "github:libarchive/libarchive/fc6563f5130d8a7ee1fc27c0e55baef35119f26c";
+      flake = false;
+    };
+    linuxrunner-linux = {
+      url = "github:ish-app/linux/8ec9bf17f89c6dba818f3ed2427de4223e78644a";
+      flake = false;
+    };
+    linuxrunner-spirv-cross = {
+      url = "github:KhronosGroup/SPIRV-Cross/2c32b6bf86f3c4a5539aa1f0bacbd59fe61759cf";
+      flake = false;
+    };
     kernarium = {
       url = "github:imxieyi/Kernarium/7c5d3382c3bdda81eb94c5da0f95de3b5493b41e";
       flake = false;
@@ -90,6 +112,11 @@
       termux-gui,
       termux-x11,
       linuxrunner,
+      linuxrunner-glslang,
+      linuxrunner-libapps,
+      linuxrunner-libarchive,
+      linuxrunner-linux,
+      linuxrunner-spirv-cross,
       kernarium,
       nix-rootless,
       nix-prefix,

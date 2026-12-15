@@ -60,6 +60,13 @@ let
   );
   sources = import ./sources.nix {
     inherit pkgs;
+    linuxrunnerSubmodules = {
+      glslang = inputs.linuxrunner-glslang;
+      libapps = inputs.linuxrunner-libapps;
+      libarchive = inputs.linuxrunner-libarchive;
+      linux = inputs.linuxrunner-linux;
+      "spirv-cross" = inputs.linuxrunner-spirv-cross;
+    };
     inherit (inputs)
       nx2linux
       termux-app

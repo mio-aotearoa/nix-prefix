@@ -7,6 +7,7 @@
   termux-x11,
   gvx,
   linuxrunner,
+  linuxrunnerSubmodules,
   kernarium,
 }:
 # Upstream trees with our changes applied. Keep the diffs in patches small
@@ -32,6 +33,21 @@ let
     chmod -R u+w $out
     # A test signing key; the one app is signed by its own build.
     rm $out/termux-api-app/testkey_untrusted.jks
+  '';
+
+  # LinuxRunner's Git submodules fetched as their own flake inputs, merged
+  # into the tree under the paths its build expects (deps/<name>).
+  linuxrunner-with-submodules = pkgs.runCommand "linuxrunner-with-submodules" { } ''
+    mkdir -p $out
+    cp -R ${linuxrunner}/. $out/
+    chmod -R u+w $out
+    ${pkgs.lib.concatStringsSep "\n" (
+      pkgs.lib.mapAttrsToList (name: source: ''
+        mkdir -p "$out/deps/${name}"
+        cp -R ${source}/. "$out/deps/${name}/"
+      '') linuxrunnerSubmodules
+    )}
+    chmod -R u+w $out
   '';
 in
 {
@@ -74,7 +90,7 @@ in
   # our compressed Btrfs image through its own Btrfs/zstd reader.
   linuxrunner = pkgs.applyPatches {
     name = "linuxrunner-source";
-    src = linuxrunner;
+    src = linuxrunner-with-submodules;
     patches = [ ./patches/linuxrunner/0001-import-sixos-btrfs-image.patch ];
   };
 
