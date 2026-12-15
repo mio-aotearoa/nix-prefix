@@ -64,19 +64,17 @@
         {
           # Device installer scripts and configuration, without a Nix closure.
           ios-toolkit = iosToolkit;
-
-          # Rootless iOS Stage-1 driver and experimental host-closure payload (host: aarch64-darwin)
-          ios-nix-stage1 =
-            if system == "aarch64-darwin" then
-              (import ./ios/bootstrap.nix { inherit pkgs; }).nixStage1
-            else
-              pkgs.hello;
-          ios-installer =
-            if system == "aarch64-darwin" then
-              (import ./ios/bootstrap.nix { inherit pkgs; }).installer
-            else
-              pkgs.hello;
         }
+        // lib.optionalAttrs (system == "aarch64-darwin") (
+          let
+            iosBootstrap = import ./ios/bootstrap.nix { inherit pkgs; };
+          in
+          {
+            # Rootless iOS bootstrap research outputs; host is Apple Silicon macOS.
+            ios-nix-stage1 = iosBootstrap.nixStage1;
+            ios-installer = iosBootstrap.installer;
+          }
+        )
         // lib.optionalAttrs isLinux {
           # Flavor 1 (dramforever Stage 1): host Nix compiled for /data/data/com.termux/files/nix/store
           nix-stage1 = termuxBootstrap.nixStage1;
