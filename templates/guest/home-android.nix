@@ -32,10 +32,13 @@
     (lib.mkIf (platform == "android-rootless-termux") {
       home.file.".config/nix3a/android".text = ''
         Android nix-rootless on Termux (com.termux):
-          Install the aarch64 nix-rootless installer into the Termux files tree,
-          e.g. under $PREFIX or a short path you choose inside Termux home.
-          Then activate and use nix as usual. Store stays /nix/store (patched
-          in place); reuses cache.nixos.org. No gvx / guest-bridge.
+          Installer path-patches /nix/store/<hash>-… into
+            <prefix>/s/<padded-id>-…
+          Default prefix on Termux:
+            /data/data/com.termux/files/home/.nix-rootless
+          (any shorter path under the Termux files tree also works).
+          Then: . <prefix>/activate
+          Reuses cache.nixos.org. No gvx / guest-bridge.
             nix3a-update   # after setting NIX3A_FLAKE
       '';
     })
@@ -43,11 +46,12 @@
     (lib.mkIf (platform == "android-rootless-app") {
       home.file.".config/nix3a/android".text = ''
         Android nix-rootless in the nix3a app (application id n.n3a):
-          Short id so patched store paths fit under /data/data/n.n3a/files/….
-          Install into e.g. /data/data/n.n3a/files/n then:
+          Installer path-patches /nix/store/<hash>-… into
+            /data/data/n.n3a/files/n/s/<padded-id>-…
+          Short app id so rewritten paths fit. Then:
             . /data/data/n.n3a/files/n/activate
             nix3a-update   # after setting NIX3A_FLAKE
-          Store: /nix/store (path-patched); reuses cache.nixos.org. No bridge.
+          Reuses cache.nixos.org. No bridge.
       '';
     })
   ];
