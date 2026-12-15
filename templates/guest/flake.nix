@@ -28,14 +28,18 @@
       sixos = import ./sixos.nix { inherit nix3a home-manager; };
       plain = import ./plain.nix { inherit nix3a home-manager; };
 
-      # Example: Android-only flake (no Switch 2 / iOS / Windows images).
-      # Drop `platforms` to build everything. platformOptions.android is passed
-      # to guestFor as `options` on the android call.
+      # Example: Android cache backends + optional nix-prefix rebuild track.
+      # Drop `platforms` to build everything. Shorthand "android" → gvx+rootless;
+      # "prefix" → android-prefix+ios-prefix.
       androidOnly = {
-        platforms = [ "android" ];
-        platformOptions.android = {
-          # Your Android-only knobs (read in sixos.nix / home-android.nix).
-          preferRootless = true;
+        platforms = [
+          "android-gvx"
+          "android-rootless"
+          "android-prefix"
+        ];
+        platformOptions.android-rootless = {
+          # Short home so nix-rootless path patching fits under n.n3a.
+          user.home = "/data/data/n.n3a/files/n/home";
         };
       };
 

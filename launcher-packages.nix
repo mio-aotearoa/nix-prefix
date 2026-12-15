@@ -5,20 +5,41 @@
   guests,
   enablePlatforms ? [
     "default"
-    "android"
+    "android-gvx"
+    "android-rootless"
+    "android-prefix"
     "switch2"
     "ios"
+    "ios-prefix"
     "windows"
     "linux"
   ],
 }:
 let
   inherit (pkgs) lib;
-  want = p: builtins.elem p enablePlatforms;
+  # Shorthands match flake expandPlatforms.
+  platforms = lib.unique (
+    lib.concatMap (
+      p:
+      if p == "android" then
+        [
+          "android-gvx"
+          "android-rootless"
+        ]
+      else if p == "prefix" then
+        [
+          "android-prefix"
+          "ios-prefix"
+        ]
+      else
+        [ p ]
+    ) enablePlatforms
+  );
+  want = p: builtins.elem p platforms;
   packagesFor = guest: import ./guest-packages.nix { inherit pkgs guest; };
   switch2Packages = lib.optionalAttrs (guests ? switch2) (packagesFor guests.switch2);
   iosPackages = lib.optionalAttrs (guests ? ios) (packagesFor guests.ios);
-  androidPackages = lib.optionalAttrs (guests ? android) (packagesFor guests.android);
+  androidGvxPackages = lib.optionalAttrs (guests ? "android-gvx") (packagesFor guests."android-gvx");
   windowsAmd64Packages = lib.optionalAttrs (guests ? windows-amd64) (
     packagesFor guests.windows-amd64
   );
@@ -52,7 +73,7 @@ let
       // args
     );
 
-  # ---- Android ----
+  # ---- Android (gvx) ----
   rungvx = rungvxFor {
     goos = "android";
     goarch = "arm64";
@@ -110,15 +131,15 @@ let
       android_sdk.accept_license = true;
     };
   };
-  # The Android guest has the bridge to the app's plugins; the same image
+  # The gvx Android guest has the bridge to the app's plugins; the same image
   # layout as rootfs-oci.
-  guestOciAndroid = lib.optionalAttrs (want "android") (
+  guestOciAndroid = lib.optionalAttrs (want "android-gvx") (
     import ./guest-oci.nix {
       inherit pkgs;
-      tree = androidPackages.root-tree;
+      tree = androidGvxPackages.root-tree;
     }
   );
-  termuxApk = lib.optionalAttrs (want "android") (
+  termuxApk = lib.optionalAttrs (want "android-gvx") (
     import ./termux-apk.nix {
       inherit pkgs androidPkgs rungvx;
       source = sources.termux;
@@ -212,13 +233,35 @@ in
     }
     // windows
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "switch2") switch2.perGuest
-    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android") {
+    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-gvx") {
       # gvx guest (full Linux userland in the app).
       termux-apk = termuxApk;
+    }
+    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-rootless") {
       # nix-rootless installer for aarch64: Nix in the app home without root,
       # userns or proot. Needs the short application id (n.n3a) so store paths
       # fit under /data/data/n.n3a/files/....
       nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
       nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
+    }
+    # nix-prefix: rebuild-the-world prefixed stores (not cache.nixos.org).
+    // lib.optionalAttrs (want "android-prefix" && pkgs.stdenv.hostPlatform.isLinux) (
+      let
+        np = inputs.nix-prefix.packages.${pkgs.stdenv.hostPlatform.system};
+      in
+      {
+        # Stage-1 host Nix targeting /data/data/com.termux/files/nix/store.
+        nix-prefix-stage1 = np.nix-stage1;
+        # Smoke-test Bionic aarch64 package (armv8.2-a).
+        nix-prefix-bionic-hello = np.bionic-hello-aarch64;
+        # Stage-2 installers must be built with the prefixed --store (build.sh);
+        # expose the attr for discoverability.
+        nix-prefix-termux-installer = np.termux-installer-aarch64;
+      }
+    )
+    // lib.optionalAttrs (want "ios-prefix") {
+      # Rootless iOS toolkit (/var/jb/nix). Native Mach-O closure still blocked;
+      # installer + validators are what we can ship from Linux/Darwin hosts.
+      nix-prefix-ios-toolkit = inputs.nix-prefix.packages.${pkgs.stdenv.hostPlatform.system}.ios-toolkit;
     };
 }

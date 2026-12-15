@@ -27,5 +27,7 @@ home-manager.lib.homeManagerConfiguration {
   modules = [
     ./home.nix
     ./home-android.nix
+    ./home-switch2.nix
+    ./home-prefix.nix
   ];
 }

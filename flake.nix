@@ -70,6 +70,9 @@
     # Android backend: Nix in the app home without root, userns or proot.
     # Short app id (n.n3a) keeps /data/data/... paths short enough to patch.
     nix-rootless.url = "git+https://tangled.org/superkenvery.tngl.sh/nix-rootless?rev=5a067839f7c15236f8ff5ca718d311260a48632c";
+    # Prefixed-store tracks that rebuild the world (Bionic Termux + rootless iOS).
+    # Not a github: fetch: keep the in-tree copy (see AGENTS.md / applyPatches).
+    nix-prefix.url = "path:./nix-prefix";
   };
 
   outputs =
@@ -89,6 +92,7 @@
       linuxrunner,
       kernarium,
       nix-rootless,
+      nix-prefix,
     }@inputs:
     let
       lib = nixpkgs.lib;
@@ -104,17 +108,62 @@
       #   mkPlainGuest  no sixos, no s6: a shell and the setup script
       mkGuest = pkgs: pkgs.callPackage ./six-guest.nix { inherit sixos infuse; };
       mkPlainGuest = pkgs: pkgs.callPackage ./plain-guest.nix { };
-      # Platforms mkTargets builds a guest for. Same architecture can still
-      # differ (android, switch2 and ios are all aarch64).
-      allPlatforms = [
+      # Two kinds of platform:
+      #   cachePlatforms   — /nix/store + cache.nixos.org (no world rebuild)
+      #   rebuildPlatforms — nix-prefix custom storeDir (Bionic Termux / iOS)
+      # Same CPU can still differ (android-*, switch2 and ios are all aarch64).
+      # "android" / "prefix" are shorthands, not guest platform names.
+      cachePlatforms = [
         "default"
-        "android"
+        "android-gvx"
+        "android-rootless"
         "switch2"
         "ios"
         "windows"
         "linux"
       ];
+      rebuildPlatforms = [
+        "android-prefix"
+        "ios-prefix"
+      ];
+      allPlatforms = cachePlatforms ++ rebuildPlatforms;
       platforms = allPlatforms;
+      expandPlatforms =
+        ps:
+        lib.unique (
+          lib.concatMap (
+            p:
+            if p == "android" then
+              [
+                "android-gvx"
+                "android-rootless"
+              ]
+            else if p == "prefix" then
+              [
+                "android-prefix"
+                "ios-prefix"
+              ]
+            else
+              [ p ]
+          ) ps
+        );
+      # platformOptions.android / .prefix copy onto specific backends when absent.
+      expandPlatformOptions =
+        opts:
+        let
+          androidShared = opts.android or { };
+          prefixShared = opts.prefix or { };
+        in
+        removeAttrs opts [
+          "android"
+          "prefix"
+        ]
+        // {
+          android-gvx = opts.android-gvx or androidShared;
+          android-rootless = opts.android-rootless or androidShared;
+          android-prefix = opts.android-prefix or prefixShared;
+          ios-prefix = opts.ios-prefix or prefixShared;
+        };
       bridgePackages =
         pkgs:
         (import ./guest-bridge.nix {
@@ -140,13 +189,15 @@
           guestPkgs = nixpkgs.legacyPackages;
           aarch64 = guestPkgs.aarch64-linux;
           x86_64 = guestPkgs.x86_64-linux;
-          want = p: builtins.elem p platforms;
+          platforms' = expandPlatforms platforms;
+          platformOptions' = expandPlatformOptions platformOptions;
+          want = p: builtins.elem p platforms';
           call =
             cpu: platform: extra:
             guestFor cpu {
               inherit platform;
               extraPackages = extra;
-              options = platformOptions.${platform} or { };
+              options = platformOptions'.${platform} or { };
             };
           # Only instantiate guests for enabled platforms (and linux for local try).
           guests =
@@ -157,11 +208,22 @@
             // lib.optionalAttrs (want "switch2") {
               switch2 = call aarch64 "switch2" [ ];
             }
-            // lib.optionalAttrs (want "android") {
-              android = call aarch64 "android" (bridgePackages aarch64);
+            // lib.optionalAttrs (want "android-gvx") {
+              android-gvx = call aarch64 "android-gvx" (bridgePackages aarch64);
+            }
+            // lib.optionalAttrs (want "android-rootless") {
+              android-rootless = call aarch64 "android-rootless" [ ];
+            }
+            // lib.optionalAttrs (want "android-prefix") {
+              # Template / options guest only; packages come from nix-prefix
+              # (custom storeDir + Bionic). Not used for Btrfs/OCI layouts.
+              android-prefix = call aarch64 "android-prefix" [ ];
             }
             // lib.optionalAttrs (want "ios") {
               ios = call aarch64 "ios" [ ];
+            }
+            // lib.optionalAttrs (want "ios-prefix") {
+              ios-prefix = call aarch64 "ios-prefix" [ ];
             }
             // lib.optionalAttrs (want "windows") {
               windows-amd64 = call x86_64 "windows" [ ];
@@ -170,17 +232,31 @@
             // lib.optionalAttrs (want "linux") {
               linux = call pkgs "linux" [ ];
             };
-          # Layouts: prefer default, else the sole enabled aarch64 guest, else linux.
+          # Layouts: only cache platforms (prefixed stores are not disk images).
+          hasCacheGuest =
+            guests ? default
+            || guests ? "android-gvx"
+            || guests ? "android-rootless"
+            || guests ? switch2
+            || guests ? ios
+            || guests ? linux;
           layoutGuest =
-            guests.default or guests.android or guests.switch2 or guests.ios or guests.linux
-              or (throw "mkTargets: enable at least one of default, android, switch2, ios, linux");
-          guestPackages = import ./guest-packages.nix {
-            inherit pkgs;
-            guest = layoutGuest;
-          };
+            if hasCacheGuest then
+              guests.default or guests."android-gvx" or guests."android-rootless" or guests.switch2 or guests.ios
+                or guests.linux
+            else
+              null;
+          guestPackages =
+            if layoutGuest != null then
+              import ./guest-packages.nix {
+                inherit pkgs;
+                guest = layoutGuest;
+              }
+            else
+              { };
           launcher = import ./launcher-packages.nix {
             inherit pkgs inputs guests;
-            enablePlatforms = platforms;
+            enablePlatforms = platforms';
           };
           hostDir =
             if guests ? linux then
@@ -240,7 +316,14 @@
           bridgePackages
           platforms
           allPlatforms
+          cachePlatforms
+          rebuildPlatforms
+          expandPlatforms
+          expandPlatformOptions
           ;
+        # Prefixed-store helpers (Bionic Termux, rootless iOS). Rebuilding the
+        # world: use these instead of cache.nixos.org /nix/store guests.
+        nixPrefix = nix-prefix.lib;
         mkImage = args: import ./guest-image.nix args;
         # mkOneshot / mkLongrun / compile for writing sixos services.
         mkServices =
@@ -329,9 +412,9 @@
             bash -n ${plainTree}/usr/bin/init
             touch $out
           '';
-          # Android gets the bridge (`am`); the default aarch64 guest does not.
-          # Proves mkTargets builds a distinct guest per platform.
-          android-platform =
+          # gvx gets the bridge (`am`); rootless and default do not.
+          # Proves mkTargets builds a distinct guest per Android backend.
+          android-platforms =
             let
               aarch64 = nixpkgs.legacyPackages.aarch64-linux;
               defaultTree =
@@ -339,18 +422,25 @@
                   inherit pkgs;
                   guest = mkGuest aarch64 { platform = "default"; };
                 }).tree;
-              androidTree =
+              gvxTree =
                 (import ./guest-image.nix {
                   inherit pkgs;
                   guest = mkGuest aarch64 {
-                    platform = "android";
+                    platform = "android-gvx";
                     extraPackages = bridgePackages aarch64;
                   };
                 }).tree;
+              rootlessTree =
+                (import ./guest-image.nix {
+                  inherit pkgs;
+                  guest = mkGuest aarch64 { platform = "android-rootless"; };
+                }).tree;
             in
-            pkgs.runCommand "android-platform-check" { } ''
-              test -x ${androidTree}/usr/bin/am
-              test -x ${androidTree}/usr/bin/termux-x11
+            pkgs.runCommand "android-platforms-check" { } ''
+              test -x ${gvxTree}/usr/bin/am
+              test -x ${gvxTree}/usr/bin/termux-x11
+              test ! -e ${rootlessTree}/usr/bin/am
+              test ! -e ${rootlessTree}/usr/bin/termux-x11
               test ! -e ${defaultTree}/usr/bin/am
               test ! -e ${defaultTree}/usr/bin/termux-x11
               touch $out

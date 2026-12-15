@@ -42,4 +42,4 @@ else
 fi
 printf 'nix3a-update: built %s\n' "$out"
 printf '%s\n' 'Copy or switch to that result on the host that packs the guest image;'
-printf '%s\n' 'in-guest nix can also `nix profile install` packages into ~/.nix-profile.'
+printf '%s\n' "in-guest nix can also \`nix profile install\` packages into ~/.nix-profile."

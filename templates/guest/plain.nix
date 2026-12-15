@@ -2,7 +2,7 @@
 # first-start setup and home-manager, then gives you a shell.
 #
 # Same `platform` / `extraPackages` / `options` / `user` contract as sixos.nix.
-# Branch on platform for packages; home-android.nix covers Android HM bits.
+# Branch on platform for packages; home-android / home-switch2 / home-prefix cover HM.
 { nix3a, home-manager }:
 pkgs:
 {
@@ -37,9 +37,13 @@ let
     pkgs.ripgrep
     pkgs.home-manager
   ];
-  platformPackages = lib.optionals (platform == "android") [
-    pkgs.tree
-  ];
+  platformPackages = lib.optionals (
+    platform == "android-gvx"
+    || platform == "android-rootless"
+    || platform == "android-prefix"
+    || platform == "ios-prefix"
+    || platform == "switch2"
+  ) [ pkgs.tree ];
 in
 nix3a.lib.mkPlainGuest pkgs {
   inherit platform;

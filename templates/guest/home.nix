@@ -1,5 +1,5 @@
 # Shared home-manager config for every platform. Platform-specific pieces live
-# in home-android.nix (and you can add home-switch2.nix etc. the same way).
+# in home-android.nix, home-switch2.nix and home-prefix.nix.
 #
 # Packages land in ~/.nix-profile/bin, which the guest's /etc/profile already
 # puts on PATH. Activation: sixos oneshot after nix-register, or plain guest
