@@ -1,0 +1,110 @@
+diff --git a/host/horizon/main.c b/host/horizon/main.c
+index e02aab7..5b224ae 100644
+--- a/host/horizon/main.c
++++ b/host/horizon/main.c
+@@ -4,7 +4,7 @@
+  * It is a self-test, not yet the desktop: it measures what the host game
+  * really allows and checks every layer that the sandbox could only model -
+  * kaiHEN RO image mapping and executing mapped code, data memory, threads,
+- * the kernel, the root disk on the card, and real Arch Linux ARM programs.
++ * the kernel, the root disk on the card, and real Guest programs.
+  * Every step is logged to sdmc:/NX2Diagnostics/NX2Linux/ before it runs
+  * (a fault ends the game's process without a word), and shown on screen.
+  * Plus opens "Close NX2Linux?"; closing stops the guest programs,
+@@ -400,14 +400,14 @@ int main(int argc, char **argv)
+ 	lkl_sys_dup3(out_pipe[1], 2, 0);
+ 	lkl_sys_close(out_pipe[1]);
+ 
+-	if (!stage(8, "Arch Linux ARM programs"))
++	if (!stage(8, "Guest programs"))
+ 		goto stop_kernel_wait;
+-	say("4/5 Arch Linux ARM programs");
++	say("4/5 Guest programs");
+ 	char *a1[] = { "uname", "-a", NULL };
+ 	run_guest("/usr/bin/uname", a1);
+ 	if (exit_requested)
+ 		goto stop_kernel_wait;
+-	char *a2[] = { "bash", "-c", "id; echo \"6*7=$((6*7))\"; ls /usr | wc -l; pacman --version | head -2", NULL };
++	char *a2[] = { "bash", "-c", "id; echo \"6*7=$((6*7))\"; ls /usr | wc -l", NULL };
+ 	run_guest("/usr/bin/bash", a2);
+ 	nx2h_report("programs");
+ 	stage_done(8);
+diff --git a/host/horizon/terminal.c b/host/horizon/terminal.c
+index 16a7407..c80f535 100644
+--- a/host/horizon/terminal.c
++++ b/host/horizon/terminal.c
+@@ -60,14 +60,6 @@ static void note(const char *s) { nx2vt_write(&vt, s, strlen(s)); }
+ enum { M_BACK, M_NET, M_BRIDGE_ON, M_BRIDGE_REVOKE, M_LAYOUT, M_HELP, M_EXIT, M_GFX };
+ static const struct { const char *label; int act; const char *cmd; } menu[] = {
+ 	{ "Back to Terminal", M_BACK, NULL },
+-	/* the whole desktop: KWin on the KMS device nx2drm + Plasma's session
+-	 * (rootfs-build/overlay/usr/lib/nx2linux/nx2-plasma.sh, gfxmode.c) */
+-	{ "Start KDE Plasma", M_GFX, "/usr/lib/nx2linux/nx2-plasma.sh" },
+-	/* graphical programs (Qt linuxfb on /dev/fb0, gfxmode.c) */
+-	{ "Graphical: KDE Konsole", M_GFX, "konsole --nofork -qwindowgeometry 1280x720+0+0" },
+-	{ "Graphical: Kate (text editor)", M_GFX, "kate --new -qwindowgeometry 1280x720+0+0" },
+-	{ "Graphical: Dolphin (file manager)", M_GFX, "dolphin --new-window -qwindowgeometry 1280x720+0+0 /root" },
+-	{ "Graphical: KDE System Settings", M_GFX, "systemsettings -qwindowgeometry 1280x720+0+0" },
+ 	{ "Enable Networking", M_NET, NULL },
+ #ifdef NX2_DEV_BUILD   /* release builds carry nothing of the Development Bridge */
+ 	{ "Start Development Bridge (60 min)", M_BRIDGE_ON, NULL },
+diff --git a/kernel/CMakeLists.txt b/kernel/CMakeLists.txt
+index 40b74fb..9350a3e 100644
+--- a/kernel/CMakeLists.txt
++++ b/kernel/CMakeLists.txt
+@@ -25,29 +25,8 @@ if(NX2_TARGET STREQUAL "sim" OR NX2_TARGET STREQUAL "switch2")
+               ${LKL_OUT}/lib/lkl.o ${LKL_OBJ}
+       DEPENDS ${LKL_OUT}/lib/lkl.o)
+   endif()
+-  # NX2Linux's own guest files (rootfs-build/overlay + guest programs), written
+-  # into the root file system at boot when the disk's stamp differs (overlay.c)
+-  set(NX2_OVERLAY_BIN ${CMAKE_CURRENT_BINARY_DIR}/overlay.bin)
+-  file(GLOB_RECURSE _nx2_overlay_files CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/rootfs-build/overlay/*)
+-  set(NX2_MESA_SOFTPIPE_DIR "" CACHE PATH "Optional NX2Linux Mesa softpipe install tree")
+-  set(_nx2_mesa_args)
+-  if(NX2_MESA_SOFTPIPE_DIR)
+-    list(APPEND _nx2_mesa_args --softpipe "${NX2_MESA_SOFTPIPE_DIR}")
+-    file(GLOB_RECURSE _nx2_mesa_files CONFIGURE_DEPENDS "${NX2_MESA_SOFTPIPE_DIR}/*")
+-  endif()
+-  # Changing the renderer selection regenerates the blob with Make and Ninja.
+-  file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/overlay-mesa.txt CONTENT "${NX2_MESA_SOFTPIPE_DIR}\n")
+-  add_custom_command(OUTPUT ${NX2_OVERLAY_BIN}
+-    COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/make-overlay.py --out ${NX2_OVERLAY_BIN}
+-            --build-dir ${CMAKE_CURRENT_BINARY_DIR}/guest
+-            --cc ${CMAKE_SOURCE_DIR}/toolchain/host/usr/bin/aarch64-linux-gnu-gcc
+-            --sysroot ${CMAKE_SOURCE_DIR}/rootfs ${_nx2_mesa_args} ${CMAKE_SOURCE_DIR}
+-    DEPENDS ${CMAKE_SOURCE_DIR}/tools/make-overlay.py ${_nx2_overlay_files} ${CMAKE_SOURCE_DIR}/gfx/guest/nx2-login1.c
+-            ${CMAKE_CURRENT_BINARY_DIR}/overlay-mesa.txt ${_nx2_mesa_files}
+-    COMMENT "Packing the guest files (overlay)")
+-  configure_file(overlay_blob.S.in ${CMAKE_CURRENT_BINARY_DIR}/overlay_blob.S @ONLY)
+-  set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/overlay_blob.S PROPERTIES OBJECT_DEPENDS ${NX2_OVERLAY_BIN})
+-  add_library(nx2kernel STATIC lkl_host.c blk.c mount.c overlay.c ${CMAKE_CURRENT_BINARY_DIR}/overlay_blob.S
++  # The Nix image provides the guest files; Arch's overlay is not written to it.
++  add_library(nx2kernel STATIC lkl_host.c blk.c mount.c
+     net/net.c net/nat.c ../rt/sync/sync.c ${LKL_OBJ}
+     ${LKL_LIB}/virtio.c ${LKL_LIB}/virtio_blk.c ${LKL_LIB}/iomem.c ${LKL_LIB}/fs.c
+     ${LKL_LIB}/virtio_net.c ${LKL_LIB}/net.c)
+diff --git a/kernel/mount.c b/kernel/mount.c
+index daa23b6..0046299 100644
+--- a/kernel/mount.c
++++ b/kernel/mount.c
+@@ -78,10 +78,8 @@ long nx2k_mount_root(int disk_id, char *mnt, unsigned mnt_len)
+ 	/* NX2_ROOT_VIA_DEVTMPFS=1: the second way only (tests it in the sandbox) */
+ 	long r = getenv("NX2_ROOT_VIA_DEVTMPFS") ? -LKL_ENXIO
+ 					       : lkl_mount_dev((unsigned)disk_id, 0, "ext4", 0, NULL, mnt, mnt_len);
+-	if (r >= 0) {
+-		nx2k_overlay_apply(mnt);
++	if (r >= 0)
+ 		return r;
+-	}
+ 	NX2_LOGW(BLK, 11035, "root disk: lkl_mount_dev %ld, trying the kernel's own node /dev/vda", r);
+ 	/* the kernel's own node for the disk, from devtmpfs */
+ 	long s = lkl_sys_mkdir("/kdevtmpfs", 0755);
+@@ -94,7 +92,6 @@ long nx2k_mount_root(int disk_id, char *mnt, unsigned mnt_len)
+ 		if (s >= 0) {
+ 			snprintf(mnt, mnt_len, "/mnt/vda");
+ 			NX2_LOGI(BLK, 11036, "root disk mounted from /dev/vda (devtmpfs)");
+-			nx2k_overlay_apply(mnt);
+ 			return 0;
+ 		}
+ 	}

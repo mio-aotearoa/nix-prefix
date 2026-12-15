@@ -1,0 +1,12 @@
+diff --git a/go.mod b/go.mod
+index d1492c3..4fa0fc5 100644
+--- a/go.mod
++++ b/go.mod
+@@ -1,6 +1,6 @@
+ module z.gfire.dev/gvx
+ 
+-go 1.27.5
++go 1.27.4
+ 
+ require (
+ 	cloud.google.com/go/auth v0.20.0

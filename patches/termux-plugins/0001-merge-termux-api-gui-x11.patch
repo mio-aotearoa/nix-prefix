@@ -1,0 +1,753 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index b889019..a050203 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -38,6 +38,9 @@ android {
+ 
+         implementation project(":terminal-view")
+         implementation project(":termux-shared")
++        implementation project(":termux-api-app")
++        implementation project(":termux-gui")
++        implementation project(":lorie")
+     }
+ 
+     defaultConfig {
+diff --git a/app/src/main/java/com/termux/app/TermuxApplication.java b/app/src/main/java/com/termux/app/TermuxApplication.java
+index 1123abf..238d46c 100644
+--- a/app/src/main/java/com/termux/app/TermuxApplication.java
++++ b/app/src/main/java/com/termux/app/TermuxApplication.java
+@@ -1,9 +1,10 @@
+ package com.termux.app;
+ 
+-import android.app.Application;
+ import android.content.Context;
+ 
+ import com.termux.BuildConfig;
++import com.termux.api.util.ResultReturner;
++import com.termux.x11.LorieApp;
+ import com.termux.shared.errors.Error;
+ import com.termux.shared.logger.Logger;
+ import com.termux.shared.termux.TermuxBootstrap;
+@@ -17,7 +18,11 @@ import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
+ import com.termux.shared.termux.shell.TermuxShellManager;
+ import com.termux.shared.termux.theme.TermuxThemeUtils;
+ 
+-public class TermuxApplication extends Application {
++/**
++ * The one Application object of the app. Termux:X11's {@link LorieApp} is its superclass, because
++ * that library casts the Application to it; Termux:API and Termux:GUI are initialized here.
++ */
++public class TermuxApplication extends LorieApp {
+ 
+     private static final String LOG_TAG = "TermuxApplication";
+ 
+@@ -29,6 +34,10 @@ public class TermuxApplication extends Application {
+         // Set crash handler for the app
+         TermuxCrashUtils.setDefaultCrashHandler(this);
+ 
++        // Termux:API and Termux:GUI, which are libraries of this app now.
++        ResultReturner.setContext(this);
++        com.termux.gui.App.init(this);
++
+         // Set log config for the app
+         setLogConfig(context);
+ 
+diff --git a/build.gradle b/build.gradle
+index 65f0e42..f66a696 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -5,6 +5,8 @@ buildscript {
+     }
+     dependencies {
+         classpath "com.android.tools.build:gradle:8.13.2"
++        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"
++        classpath "com.google.protobuf:protobuf-gradle-plugin:0.9.4"
+     }
+ }
+ 
+diff --git a/gradle.properties b/gradle.properties
+index 2a621d9..ff5c61f 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -14,6 +14,9 @@
+ # org.gradle.parallel=true
+ org.gradle.jvmargs=-Xmx2048M
+ android.useAndroidX=true
++# Termux:GUI refers to resources of its dependencies through its own R class.
++android.nonTransitiveRClass=false
++android.nonFinalResIds=false
+ 
+ minSdkVersion=30
+ targetSdkVersion=28
+diff --git a/lorie/build.gradle b/lorie/build.gradle
+index 10b2e90..d7482dd 100644
+--- a/lorie/build.gradle
++++ b/lorie/build.gradle
+@@ -24,13 +24,16 @@ def aidlHeaders = layout.buildDirectory.dir('generated/aidl_headers').get().asFi
+ android {
+     namespace 'com.termux.x11'
+     //noinspection GrDeprecatedAPIUsage
+-    compileSdkVersion 34
++    compileSdkVersion project.properties.compileSdkVersion.toInteger()
+     ndkVersion termuxX11NdkVersion
+     defaultConfig {
+         minSdkVersion 24
+         targetSdkVersion 34
+         buildConfigField "String", "VERSION_NAME", "\"${termuxX11VersionName}\""
+-        buildConfigField "String", "COMMIT", "\"" + ("git rev-parse HEAD\n".execute().getText().trim() ?: (System.getenv('CURRENT_COMMIT') ?: "NO_COMMIT")) + "\""
++        buildConfigField "String", "COMMIT", "\"" + (System.getenv('CURRENT_COMMIT') ?: "nix") + "\""
++        ndk {
++            abiFilters 'arm64-v8a'
++        }
+         buildConfigField "String", "APPLICATION_ID", "\"${hostApplicationId}\""
+ 
+         consumerProguardFiles 'proguard-rules.pro'
+diff --git a/lorie/src/main/AndroidManifest.xml b/lorie/src/main/AndroidManifest.xml
+index 0ad222a..cc31728 100644
+--- a/lorie/src/main/AndroidManifest.xml
++++ b/lorie/src/main/AndroidManifest.xml
+@@ -8,9 +8,8 @@
+     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ 
++    <!-- android:name is the host's Application, a subclass of LorieApp. -->
+     <application
+-        android:name=".LorieApp"
+-        android:allowBackup="false"
+         tools:ignore="DataExtractionRules,GoogleAppIndexingWarning">
+         <activity
+             android:name=".MainActivity"
+@@ -27,7 +26,6 @@
+             android:exported="true">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+             <intent-filter>
+                 <category android:name="android.intent.category.SECONDARY_HOME" />
+@@ -88,7 +86,4 @@
+             </intent-filter>
+         </receiver>
+     </application>
+-    <queries>
+-        <package android:name="com.termux" />
+-    </queries>
+ </manifest>
+diff --git a/lorie/version.gradle b/lorie/version.gradle
+index e5c7ea4..1f31247 100644
+--- a/lorie/version.gradle
++++ b/lorie/version.gradle
+@@ -1,7 +1,7 @@
+ ext.termuxX11VersionName = {
+-    def commit = 'git rev-parse --verify --short HEAD'.execute().text.trim()
++    def commit = System.getenv("CURRENT_COMMIT") ?: "nix"
+     def version = "1.03.01"
+-    "${version}-${commit.length() == 1 ? "nongit" : commit}-${(new Date()).format("dd.MM.yy")}"
++    "${version}-${commit}"
+ }()
+ 
+ // Single source of truth for the NDK version. Anything building :lorie (this repo's own
+diff --git a/settings.gradle b/settings.gradle
+index b8045c2..da3e867 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -1 +1,3 @@
+ include ':app', ':termux-shared', ':terminal-emulator', ':terminal-view'
++// Termux:API, Termux:GUI and Termux:X11 are libraries of :app (see nix/sources.nix).
++include ':termux-api-app', ':termux-gui', ':termux-gui-hbuffers', ':lorie', ':shell-loader:stub'
+diff --git a/shell-loader/stub/build.gradle b/shell-loader/stub/build.gradle
+index 2f460d5..59b3ef5 100644
+--- a/shell-loader/stub/build.gradle
++++ b/shell-loader/stub/build.gradle
+@@ -2,7 +2,7 @@ apply plugin: 'com.android.library'
+ 
+ android.namespace 'com.termux.x11.stub'
+ android.defaultConfig.minSdkVersion 24
+-android.compileSdkVersion 34
++android.compileSdkVersion project.properties.compileSdkVersion.toInteger()
+ android.buildFeatures.buildConfig false
+ android.buildTypes.release.minifyEnabled false
+ android.compileOptions.sourceCompatibility JavaVersion.VERSION_1_8
+diff --git a/termux-api-app/build.gradle b/termux-api-app/build.gradle
+index 414a0d8..9b39d04 100644
+--- a/termux-api-app/build.gradle
++++ b/termux-api-app/build.gradle
+@@ -1,68 +1,28 @@
+-apply plugin: 'com.android.application'
++plugins {
++    id 'com.android.library'
++}
+ 
++// Termux:API, built as a library of the guest terminal app instead of a separate APK. Its
++// receivers, services and activities merge into the one manifest of :app.
+ android {
+     namespace "com.termux.api"
+ 
+     compileSdk project.properties.compileSdkVersion.toInteger()
+-    def appVersionName = System.getenv("TERMUX_API_APP__BUILD__APP_VERSION_NAME") ?: ""
+-    def apkVersionTag = System.getenv("TERMUX_API_APP__BUILD__APK_VERSION_TAG") ?: ""
+ 
+     defaultConfig {
+-        applicationId "com.termux.api"
+         minSdk project.properties.minSdkVersion.toInteger()
+-        targetSdk project.properties.targetSdkVersion.toInteger()
+-        versionCode 1004
+-        versionName "0.54.1"
+-
+-        if (appVersionName) versionName = appVersionName
+-        validateVersionName(versionName)
+-
+-        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux"
+-        manifestPlaceholders.TERMUX_APP_NAME = "Termux"
+-        manifestPlaceholders.TERMUX_API_APP_NAME = "Termux:API"
+-    }
+-
+-    signingConfigs {
+-        debug {
+-            storeFile file('testkey_untrusted.jks')
+-            keyAlias 'alias'
+-            storePassword 'xrj45yWGLbsO7W0v'
+-            keyPassword 'xrj45yWGLbsO7W0v'
+-        }
+     }
+ 
+-    buildTypes {
+-        release {
+-            minifyEnabled true
+-            shrinkResources false // Reproducible builds
+-            proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+-        }
+-
+-        debug {
+-            signingConfig signingConfigs.debug
+-        }
++    buildFeatures {
++        buildConfig true
+     }
+ 
+     compileOptions {
+-        // Flag to enable support for the new language APIs
+         coreLibraryDesugaringEnabled true
+ 
+         sourceCompatibility JavaVersion.VERSION_11
+         targetCompatibility JavaVersion.VERSION_11
+     }
+-
+-    applicationVariants.all { variant ->
+-        variant.outputs.all { output ->
+-            outputFileName = new File("termux-api-app_" +
+-                    (apkVersionTag ? apkVersionTag : "v" + versionName + "+" + variant.buildType.name) + ".apk")
+-        }
+-    }
+-
+-    packagingOptions {
+-        // Remove terminal-emulator and termux-shared JNI libs added via termux-shared dependency
+-        exclude "lib/*/libtermux.so"
+-        exclude "lib/*/liblocal-socket.so"
+-    }
+ }
+ 
+ dependencies {
+@@ -73,25 +33,7 @@ dependencies {
+     implementation "androidx.media:media:1.7.0"
+     implementation "androidx.preference:preference:1.2.1"
+ 
+-    implementation "com.termux.termux-app:termux-shared:8aca6dbbf4"
+-    // Use if below libraries are published locally by termux-app with `./gradlew publishReleasePublicationToMavenLocal` and used with `mavenLocal()`.
+-    // If updates are done, republish there and sync project with gradle files here
+-    // https://github.com/termux/termux-app/wiki/Termux-Libraries
+-    //implementation "com.termux:termux-shared:0.118.0"
++    implementation project(":termux-shared")
+ 
+     implementation "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava"
+ }
+-
+-task versionName {
+-    doLast {
+-        print android.defaultConfig.versionName
+-    }
+-}
+-
+-@SuppressWarnings("UnnecessaryQualifiedReference")
+-static def validateVersionName(String versionName) {
+-    // https://semver.org/spec/v2.0.0.html#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
+-    // ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$
+-    if (!java.util.regex.Pattern.matches("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?\$", versionName))
+-        throw new GradleException("The versionName '" + versionName + "' is not a valid version as per semantic version '2.0.0' spec in the format 'major.minor.patch(-prerelease)(+buildmetadata)'. https://semver.org/spec/v2.0.0.html.")
+-}
+diff --git a/termux-api-app/src/main/AndroidManifest.xml b/termux-api-app/src/main/AndroidManifest.xml
+index 69fc9ca..08d4c9e 100644
+--- a/termux-api-app/src/main/AndroidManifest.xml
++++ b/termux-api-app/src/main/AndroidManifest.xml
+@@ -1,7 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:sharedUserId="${TERMUX_PACKAGE_NAME}">
++    xmlns:tools="http://schemas.android.com/tools">
+ 
+ 
+ 
+@@ -60,14 +59,8 @@
+ 
+ 
+ 
+-    <application
+-        android:name=".TermuxAPIApplication"
+-        android:allowBackup="true"
+-        android:icon="@drawable/ic_launcher"
+-        android:label="@string/app_name"
+-        android:supportsRtl="true"
+-        android:theme="@android:style/Theme.Material.Light"
+-        tools:ignore="GoogleAppIndexingWarning">
++    <!-- The application attributes belong to :app. -->
++    <application tools:ignore="GoogleAppIndexingWarning">
+ 
+         <activity
+             android:name=".activities.TermuxAPIMainActivity"
+@@ -77,6 +70,7 @@
+ 
+         <activity-alias
+             android:name=".activities.TermuxAPILauncherActivity"
++            android:enabled="false"
+             android:exported="true"
+             android:targetActivity=".activities.TermuxAPIMainActivity">
+             <intent-filter>
+@@ -142,7 +136,7 @@
+         <!-- If you see "Unresolved package" errors for ReportActivity with manifest placeholder,
+              ignore it. Android Studio linter is broken and correct package name will be used at build time. -->
+         <activity
+-            android:name="${TERMUX_PACKAGE_NAME}.shared.activities.ReportActivity"
++            android:name="com.termux.shared.activities.ReportActivity"
+             android:exported="false"
+             android:documentLaunchMode="intoExisting"
+             android:theme="@style/Theme.MarkdownViewActivity.DayNight"
+@@ -163,7 +157,7 @@
+             android:exported="false" />
+ 
+         <receiver
+-            android:name="${TERMUX_PACKAGE_NAME}.shared.activities.ReportActivity$ReportActivityBroadcastReceiver"
++            android:name="com.termux.shared.activities.ReportActivity$ReportActivityBroadcastReceiver"
+             android:exported="false"
+             tools:ignore="MissingClass" />
+ 
+diff --git a/termux-api-app/src/main/java/com/termux/api/TermuxAPIConstants.java b/termux-api-app/src/main/java/com/termux/api/TermuxAPIConstants.java
+index e27e5b9..e16a3d4 100644
+--- a/termux-api-app/src/main/java/com/termux/api/TermuxAPIConstants.java
++++ b/termux-api-app/src/main/java/com/termux/api/TermuxAPIConstants.java
+@@ -1,7 +1,7 @@
+ package com.termux.api;
+ 
+ import com.termux.shared.termux.TermuxConstants;
+-import static com.termux.shared.termux.TermuxConstants.TERMUX_API_PACKAGE_NAME;
++import static com.termux.shared.termux.TermuxConstants.TERMUX_API_JAVA_PACKAGE_NAME;
+ import static com.termux.shared.termux.TermuxConstants.TERMUX_PACKAGE_NAME;
+ 
+ public class TermuxAPIConstants {
+@@ -9,7 +9,7 @@ public class TermuxAPIConstants {
+     /**
+      * Termux:API Receiver name.
+      */
+-    public static final String TERMUX_API_RECEIVER_NAME = TERMUX_API_PACKAGE_NAME + ".TermuxApiReceiver"; // Default to "com.termux.api.TermuxApiReceiver"
++    public static final String TERMUX_API_RECEIVER_NAME = TERMUX_API_JAVA_PACKAGE_NAME + ".TermuxApiReceiver"; // Default to "com.termux.api.TermuxApiReceiver"
+ 
+     /** The Uri authority for Termux:API app file shares */
+     public static final String TERMUX_API_FILE_SHARE_URI_AUTHORITY = TERMUX_PACKAGE_NAME + ".sharedfiles"; // Default: "com.termux.sharedfiles"
+diff --git a/termux-gui/build.gradle b/termux-gui/build.gradle
+index de03607..4f233aa 100644
+--- a/termux-gui/build.gradle
++++ b/termux-gui/build.gradle
+@@ -1,13 +1,10 @@
+-import java.nio.file.Paths
+-import java.util.regex.Matcher
+-import java.util.regex.Pattern
+-
+ plugins {
+-    id 'com.android.application'
++    id 'com.android.library'
+     id 'kotlin-android'
+-    id "com.google.protobuf"
++    id 'com.google.protobuf'
+ }
+ 
++// Termux:GUI, built as a library of the guest terminal app instead of a separate APK.
+ protobuf {
+     protoc {
+         artifact = 'com.google.protobuf:protoc:4.29.3'
+@@ -23,74 +20,14 @@ protobuf {
+     }
+ }
+ 
+-class UpdateProtoAction implements Action {
+-    String projectDir
+-    String sdkDirectory
+-    String compileSdk;
+-
+-    UpdateProtoAction(String projectDir, String sdkDirectory, String compileSdk) {
+-        this.projectDir = projectDir
+-        this.sdkDirectory = sdkDirectory
+-        this.compileSdk = compileSdk
+-    }
+-    
+-    
+-    @Override
+-    void execute(Object o) {
+-        File protoFile = Paths.get(projectDir, "src", "main", "proto", "GUIProt0.proto").toFile()
+-        File keyEventFile = Paths.get(sdkDirectory, "sources", "android-"+ compileSdk, "android", "view", "KeyEvent.java").toFile()
+-        String[] lines = keyEventFile.readLines()
+-        String codes = lines.findAll {
+-            it.stripLeading().startsWith("public static final int KEYCODE_")
+-        }.collect {
+-            String middle = it.split("int")[1].stripLeading().split(";")[0]
+-            middle.split("=").join(" = ") + ";"
+-        }.join("\n")
+-        String proto = protoFile.getText("UTF-8")
+-        Pattern keyEnum = Pattern.compile("enum KeyCode \\{([^{)]*)}")
+-        Matcher m = keyEnum.matcher(proto)
+-        if (m.find()) {
+-            if (m.group(1).strip() == codes) {
+-                println("KeyCode enum up-to-date")
+-            } else {
+-                protoFile.write(m.replaceFirst("enum KeyCode {\n" + codes + "\n}"))
+-                println("KeyCode enum updated")
+-            }
+-        } else {
+-            throw RuntimeException("Could not find KeyCode enum in GUIProt0.proto")
+-        }
+-    }
+-}
+-if (System.getenv("GITHUB_ACTIONS") == null) {
+-    tasks.register("gen-proto-keycodes") {
+-        actions.push(new UpdateProtoAction(projectDir.path, android.sdkDirectory.path, android.compileSdk.toString()))
+-    }
+-
+-    tasks.register("ensure-sources", Exec.class) {
+-        it.commandLine(Paths.get(android.sdkDirectory.path, "cmdline-tools", "latest", "bin", "sdkmanager").toString(), "sources;android-" + android.compileSdk.toString())
+-    }
+-
+-    tasks.preBuild {
+-        dependsOn("gen-proto-keycodes", "ensure-sources")
+-    }
+-}
+-
+ android {
+-    compileSdk 34
++    compileSdk project.properties.compileSdkVersion.toInteger()
+     defaultConfig {
+-        applicationId "com.termux.gui"
+-        minSdk 24
+-        targetSdk 34
+-        versionCode 8
+-        versionName "1.0.0"
+-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+-    }
+-    signingConfigs {
+-        debug {
+-            storeFile file('dev_keystore.jks')
+-            keyAlias 'alias'
+-            storePassword 'xrj45yWGLbsO7W0v'
+-            keyPassword 'xrj45yWGLbsO7W0v'
++        minSdk project.properties.minSdkVersion.toInteger()
++        // Termux:GUI's own protocol version, reported to clients (BuildConfig.VERSION_CODE upstream).
++        buildConfigField "int", "VERSION_CODE", "8"
++        ndk {
++            abiFilters 'arm64-v8a'
+         }
+     }
+     packagingOptions {
+@@ -98,26 +35,6 @@ android {
+             keepDebugSymbols += ['**/*.so']
+         }
+     }
+-
+-
+-    buildTypes {
+-        debug {
+-            signingConfig signingConfigs.debug
+-            minifyEnabled false
+-        }
+-        debugMinify {
+-            debuggable true
+-            signingConfig signingConfigs.debug
+-            minifyEnabled true
+-            shrinkResources false
+-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+-        }
+-        release {
+-            minifyEnabled true
+-            shrinkResources false
+-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+-        }
+-    }
+     compileOptions {
+         sourceCompatibility JavaVersion.VERSION_1_8
+         targetCompatibility JavaVersion.VERSION_1_8
+@@ -127,13 +44,14 @@ android {
+     }
+     buildFeatures {
+         viewBinding true
++        buildConfig true
+     }
+     externalNativeBuild {
+         cmake {
+             path file('src/main/cpp/CMakeLists.txt')
+         }
+     }
+-    ndkVersion '23.1.7779620'
++    ndkVersion project.properties.ndkVersion
+     namespace 'com.termux.gui'
+ }
+ 
+@@ -144,15 +62,11 @@ dependencies {
+     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4'
+ 
+     implementation "androidx.security:security-crypto:1.1.0-alpha03"
+-    
++
+     implementation "com.google.protobuf:protobuf-javalite:3.19.4"
+-    
++
+     implementation 'androidx.legacy:legacy-support-v4:1.0.0'
+     implementation 'com.google.android.material:material:1.6.1'
+     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+-    implementation project(path: ':hbuffers')
+-    
+-    testImplementation 'junit:junit:4.13.2'
+-    androidTestImplementation 'androidx.test.ext:junit:1.1.3'
+-    androidTestImplementation 'androidx.test.espresso:espresso-core:3.4.0'
+-}
+\ No newline at end of file
++    implementation project(path: ':termux-gui-hbuffers')
++}
+diff --git a/termux-gui/src/main/AndroidManifest.xml b/termux-gui/src/main/AndroidManifest.xml
+index 723e38e..1962a20 100644
+--- a/termux-gui/src/main/AndroidManifest.xml
++++ b/termux-gui/src/main/AndroidManifest.xml
+@@ -1,7 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:tools="http://schemas.android.com/tools"
+-    android:sharedUserId="com.termux">
++    xmlns:tools="http://schemas.android.com/tools">
+     
+     <!-- According to google surveys EGL2.0 should be available on all devices anyways, but you should declare it in the manifest. -->
+     <uses-feature
+@@ -18,20 +17,15 @@
+     <!-- Used on Android 13 for the foreground service notification. -->
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     
++    <!-- The application attributes belong to :app; each activity brings its theme. -->
+     <application
+-        android:name=".App"
+-        android:allowBackup="false"
+-        android:icon="@mipmap/ic_launcher"
+-        android:label="@string/app_name"
+-        android:roundIcon="@mipmap/ic_launcher_round"
+-        android:supportsRtl="true"
+-        android:theme="@style/Theme.TermuxGUI">
++        tools:ignore="GoogleAppIndexingWarning">
+         <activity
+             android:name=".GUIConfigActivity"
++            android:theme="@style/Theme.TermuxGUI"
+             android:exported="true">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+         </activity>
+ 
+@@ -56,6 +50,7 @@
+ 
+         <activity
+             android:name=".GUIWidgetConfigurationActivity"
++            android:theme="@style/Theme.TermuxGUI"
+             android:excludeFromRecents="true"
+             android:exported="false"
+             android:launchMode="singleInstance">
+@@ -65,6 +60,7 @@
+         </activity>
+         <activity
+             android:name=".GUIActivity"
++            android:theme="@style/Theme.TermuxGUI"
+             android:configChanges="uiMode|locale|screenSize|smallestScreenSize|screenLayout|orientation"
+             android:exported="false"
+             android:supportsPictureInPicture="true"
+@@ -72,6 +68,7 @@
+             android:persistableMode="persistNever"/>
+         <activity
+             android:name=".GUIActivityLockscreen"
++            android:theme="@style/Theme.TermuxGUI"
+             android:configChanges="uiMode|locale|screenSize|smallestScreenSize|screenLayout|orientation"
+             android:exported="false"
+             android:showOnLockScreen="true"
+diff --git a/termux-gui/src/main/java/com/termux/gui/App.kt b/termux-gui/src/main/java/com/termux/gui/App.kt
+index 3ddb4d0..0961071 100644
+--- a/termux-gui/src/main/java/com/termux/gui/App.kt
++++ b/termux-gui/src/main/java/com/termux/gui/App.kt
+@@ -11,23 +11,31 @@ import android.content.ComponentName
+  */
+ class App : Application() {
+     companion object {
+-        var APP: App? = null
++        var APP: Application? = null
++
++        /**
++         * Called by the host application's onCreate: Termux:GUI is a library there, so its
++         * Application subclass is not used and the host's Application object is shared instead.
++         * The host keeps its own default exception handler.
++         */
++        @JvmStatic
++        fun init(app: Application) {
++            APP = app
++            Settings.instance.load(app)
++            // clean up any old task stacks
++            app.getSystemService(ActivityManager::class.java).let {
++                for (t in it.appTasks) {
++                    if (t.taskInfo.baseIntent.component == ComponentName(app, GUIActivity::class.java) ||
++                            t.taskInfo.baseIntent.component == ComponentName(app, GUIActivityDialog::class.java) ||
++                            t.taskInfo.baseIntent.component == ComponentName(app, GUIActivityLockscreen::class.java))
++                        t.finishAndRemoveTask()
++                }
++            }
++        }
+     }
+     override fun onCreate() {
+         super.onCreate()
+-        APP = this
+-        Settings.instance.load(this)
+-        // clean up any old task stacks
+-        getSystemService(ActivityManager::class.java).let {
+-            for (t in it.appTasks) {
+-                if (t.taskInfo.baseIntent.component == ComponentName(this, GUIActivity::class.java) ||
+-                        t.taskInfo.baseIntent.component == ComponentName(this, GUIActivityDialog::class.java) ||
+-                        t.taskInfo.baseIntent.component == ComponentName(this, GUIActivityLockscreen::class.java))
+-                    t.finishAndRemoveTask()
+-            }
+-        }
++        init(this)
+         Thread.setDefaultUncaughtExceptionHandler { _, e -> e.printStackTrace() }
+     }
+-    
+-    
+ }
+\ No newline at end of file
+diff --git a/termux-gui/src/main/java/com/termux/gui/GUIWidget.kt b/termux-gui/src/main/java/com/termux/gui/GUIWidget.kt
+index 9dc2a0e..06be571 100644
+--- a/termux-gui/src/main/java/com/termux/gui/GUIWidget.kt
++++ b/termux-gui/src/main/java/com/termux/gui/GUIWidget.kt
+@@ -66,7 +66,7 @@ class GUIWidget : AppWidgetProvider() {
+             val v = RemoteViews(c.packageName, R.layout.widget_preview)
+             
+             val i = Intent(Intent.ACTION_MAIN)
+-            i.component = ComponentName.createRelative("com.termux", ".app.TermuxActivity")
++            i.component = ComponentName(c.packageName, "com.termux.app.TermuxActivity")
+             v.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE))
+             return v
+         }
+diff --git a/termux-gui-hbuffers/build.gradle b/termux-gui-hbuffers/build.gradle
+index 9ccb22e..57c74ce 100644
+--- a/termux-gui-hbuffers/build.gradle
++++ b/termux-gui-hbuffers/build.gradle
+@@ -4,18 +4,18 @@ plugins {
+ }
+ 
+ android {
+-    compileSdk 31
++    compileSdk project.properties.compileSdkVersion.toInteger()
+ 
+     defaultConfig {
+-        // this is set to 24 so gradle doesn't complain when merging the manifest. The library is for API 26, and the Kotlin part is responsible the functions are never called on a lower api level
+-        minSdk 24
+-        targetSdk 31
++        // The library is for API 26; the Kotlin part never calls it on a lower level.
++        minSdk project.properties.minSdkVersion.toInteger()
+ 
+-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         consumerProguardFiles "consumer-rules.pro"
++        ndk {
++            abiFilters 'arm64-v8a'
++        }
+         externalNativeBuild {
+             cmake {
+-                // force the api version for the native library to be 26
+                 arguments "-DANDROID_PLATFORM=26"
+             }
+         }
+@@ -25,19 +25,6 @@ android {
+             keepDebugSymbols += ['**/*.so']
+         }
+     }
+-
+-
+-    buildTypes {
+-        debug {
+-            minifyEnabled false
+-        }
+-        debugMinify {
+-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+-        }
+-        release {
+-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+-        }
+-    }
+     externalNativeBuild {
+         cmake {
+             path "src/main/cpp/CMakeLists.txt"
+@@ -50,8 +37,6 @@ android {
+     kotlinOptions {
+         jvmTarget = '1.8'
+     }
++    ndkVersion project.properties.ndkVersion
+     namespace 'com.termux.hbuffers'
+ }
+-
+-dependencies {
+-}
+\ No newline at end of file
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
+index 2129b7a..be13a80 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
+@@ -353,6 +353,9 @@ public final class TermuxConstants {
+ 
+     /** The Java package of the app's sources; class names are built from this, not from the application id. */
+     public static final String TERMUX_APP_JAVA_PACKAGE_NAME = "com.termux";
++
++    /** The Java package of the Termux:API sources. */
++    public static final String TERMUX_API_JAVA_PACKAGE_NAME = "com.termux.api";
+     /** Termux GitHub repo name */
+     public static final String TERMUX_GITHUB_REPO_NAME = "termux-app"; // Default: "termux-app"
+     /** Termux GitHub repo url */
+@@ -365,8 +368,8 @@ public final class TermuxConstants {
+ 
+     /** Termux:API app name */
+     public static final String TERMUX_API_APP_NAME = "Termux:API"; // Default: "Termux:API"
+-    /** Termux:API app package name */
+-    public static final String TERMUX_API_PACKAGE_NAME = TERMUX_PACKAGE_NAME + ".api"; // Default: "com.termux.api"
++    /** Termux:API app package name. It is a library of the one app here, so it shares the application id. */
++    public static final String TERMUX_API_PACKAGE_NAME = TERMUX_PACKAGE_NAME; // Default: "com.termux.api"
+     /** Termux:API GitHub repo name */
+     public static final String TERMUX_API_GITHUB_REPO_NAME = "termux-api"; // Default: "termux-api"
+     /** Termux:API GitHub repo url */
+@@ -706,7 +709,7 @@ public final class TermuxConstants {
+     public static final String TERMUX_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION = TERMUX_PACKAGE_NAME + "_preferences"; // Default: "com.termux_preferences"
+ 
+     /** Termux:API app default SharedPreferences file basename without extension */
+-    public static final String TERMUX_API_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION = TERMUX_API_PACKAGE_NAME + "_preferences"; // Default: "com.termux.api_preferences"
++    public static final String TERMUX_API_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION = TERMUX_API_PACKAGE_NAME + "_api_preferences"; // Default: "com.termux.api_preferences"
+ 
+     /** Termux:Boot app default SharedPreferences file basename without extension */
+     public static final String TERMUX_BOOT_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION = TERMUX_BOOT_PACKAGE_NAME + "_preferences"; // Default: "com.termux.boot_preferences"
+@@ -1203,10 +1206,10 @@ public final class TermuxConstants {
+     public static final class TERMUX_API_APP {
+ 
+         /** Termux:API app main activity name. */
+-        public static final String TERMUX_API_MAIN_ACTIVITY_NAME = TERMUX_API_PACKAGE_NAME + ".activities.TermuxAPIMainActivity"; // Default: "com.termux.api.activities.TermuxAPIMainActivity"
++        public static final String TERMUX_API_MAIN_ACTIVITY_NAME = TERMUX_API_JAVA_PACKAGE_NAME + ".activities.TermuxAPIMainActivity"; // Default: "com.termux.api.activities.TermuxAPIMainActivity"
+ 
+         /** Termux:API app launcher activity name. This is an `activity-alias` for {@link #TERMUX_API_MAIN_ACTIVITY_NAME} used for launchers with {@link Intent#CATEGORY_LAUNCHER}. */
+-        public static final String TERMUX_API_LAUNCHER_ACTIVITY_NAME = TERMUX_API_PACKAGE_NAME + ".activities.TermuxAPILauncherActivity"; // Default: "com.termux.api.activities.TermuxAPILauncherActivity"
++        public static final String TERMUX_API_LAUNCHER_ACTIVITY_NAME = TERMUX_API_JAVA_PACKAGE_NAME + ".activities.TermuxAPILauncherActivity"; // Default: "com.termux.api.activities.TermuxAPILauncherActivity"
+ 
+     }
+ 

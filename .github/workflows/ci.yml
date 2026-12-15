@@ -1,0 +1,128 @@
+# This repository uses SHA-256 Git objects. Always evaluate the flake as
+# `path:.` from a checkout: the `github:` fetcher does not support that
+# object format.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: flake check (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            system: x86_64-linux
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
+            extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: nix3a
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: nixfmt
+        run: |
+          set -eu
+          mapfile -t files < <(git ls-files '*.nix')
+          nix run "path:.#formatter.${{ matrix.system }}" -- --check "${files[@]}"
+
+      - name: flake check
+        run: nix flake check --print-build-logs "path:."
+
+      # Ubuntu 24.04 blocks unprivileged user namespaces by default; bubblewrap
+      # needs them for the guest init test.
+      - name: Allow unprivileged user namespaces
+        run: |
+          set -eu
+          if [ -w /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns >/dev/null
+          fi
+
+      - name: init as PID 1 (sixos and plain)
+        run: |
+          set -eu
+          nix run "path:.#test-init"
+          nix run "path:.#test-init-plain"
+
+  # Heavier builds that need an x86-64 host (Android SDK, Switch 2 toolchain).
+  # Not part of the default flake check: they pull large toolchains.
+  build-x86:
+    name: x86 builds
+    runs-on: ubuntu-latest
+    needs: check
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
+            extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: nix3a
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Windows PE headers and Linux rungvx
+        run: |
+          set -eu
+          nix build --print-build-logs "path:.#rungvx-linux"
+          nix build --print-build-logs "path:.#rungvx-windows-amd64"
+          nix build --print-build-logs "path:.#rungvx-windows-arm64"
+          nix build --print-build-logs "path:.#windows-amd64"
+
+      - name: LKL reads the Btrfs image
+        run: nix build --print-build-logs "path:.#lkl-btrfs-image-test"
+
+      - name: Switch 2 NRO
+        run: nix build --print-build-logs "path:.#nx2linux-nro"
+
+  # Android APK: unfree SDK, long download. Manual or after the light jobs.
+  termux-apk:
+    name: termux-apk
+    runs-on: ubuntu-latest
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
+            extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: nix3a
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build the Android APK
+        run: nix build --print-build-logs "path:.#termux-apk"

@@ -1,0 +1,168 @@
+{
+  description = "Prefixed Nix stores + Home Manager for Termux (pure dramforever Stage 1 -> Stage 2, Android Bionic + fixed armv8.2-a) and rootless iOS (/var/jb)";
+
+  nixConfig = {
+    extra-substituters = [ "https://prefix.cachix.org" ];
+    extra-trusted-public-keys = [ "prefix.cachix.org-1:kxW9psUOK2149rGlsQCQ3uD/17460lMtjZxMfOhV9o4=" ];
+  };
+
+  inputs = {
+    # Package-only unstable channel (faster than nixos-unstable; best for project flakes).
+    nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
+  };
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      lib = nixpkgs.lib;
+      platforms = import ./platforms.nix { inherit lib; };
+      forSystems = lib.genAttrs [
+        "aarch64-darwin"
+        "aarch64-linux"
+        "x86_64-linux"
+        "x86_64-darwin"
+      ];
+      linuxSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+    in
+    {
+      # Reusable library helpers for Bionic + fixed Android aarch64 ISA (armv8.2-a)
+      lib = {
+        inherit (platforms)
+          androidAarch64GccArch
+          supportedArchs
+          mkTargetSystem
+          mkTermuxPkgs
+          ;
+
+        # Termux:API / Termux:GUI helpers (shims + doctor scripts).
+        # Usage: nix-prefix.lib.termuxIntegration.mkTermuxApiTools pkgs
+        termuxIntegration = import ./home-manager/termux-integration.nix { inherit lib; };
+      };
+
+      # Reusable Home Manager module for Termux
+      homeManagerModules = {
+        termux = import ./home-manager/termux.nix;
+        default = self.homeManagerModules.termux;
+      };
+
+      packages = forSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          isLinux = pkgs.stdenv.hostPlatform.isLinux;
+          termuxBootstrap = import ./bootstrap.nix { inherit pkgs; };
+          iosToolkit = import ./ios/toolkit.nix { inherit pkgs; };
+          bionicAarch64Pkgs = platforms.mkTermuxPkgs {
+            nixpkgs = nixpkgs.outPath;
+            localSystem = system;
+            arch = "aarch64";
+          };
+        in
+        {
+          # Device installer scripts and configuration, without a Nix closure.
+          ios-toolkit = iosToolkit;
+
+          # Rootless iOS Stage-1 driver and experimental host-closure payload (host: aarch64-darwin)
+          ios-nix-stage1 =
+            if system == "aarch64-darwin" then
+              (import ./ios/bootstrap.nix { inherit pkgs; }).nixStage1
+            else
+              pkgs.hello;
+          ios-installer =
+            if system == "aarch64-darwin" then
+              (import ./ios/bootstrap.nix { inherit pkgs; }).installer
+            else
+              pkgs.hello;
+        }
+        // lib.optionalAttrs isLinux {
+          # Flavor 1 (dramforever Stage 1): host Nix compiled for /data/data/com.termux/files/nix/store
+          nix-stage1 = termuxBootstrap.nixStage1;
+
+          # Smoke-test Bionic aarch64 armv8.2-a package (verifies Android NDK r27 Clang + Bionic linker64)
+          bionic-hello-aarch64 = bionicAarch64Pkgs.hello;
+
+          # Flavor 2 (dramforever Stage 2): pure prefixed Bionic installers (fixed ISA per arch)
+          # Must be evaluated with `--store 'local?root=...&store=/data/data/com.termux/files/nix/store'`
+          # (via `./build.sh` or `./scripts/build-stage2.sh`).
+          termux-installer = termuxBootstrap.default;
+          termux-installer-aarch64 = termuxBootstrap.installer.aarch64;
+          termux-installer-armv7l = termuxBootstrap.installer.armv7l;
+          termux-installer-x86_64 = termuxBootstrap.installer.x86_64;
+          termux-installer-i686 = termuxBootstrap.installer.i686;
+        }
+        // {
+          default =
+            if system == "aarch64-darwin" then
+              self.packages.${system}.ios-nix-stage1
+            else if isLinux then
+              self.packages.${system}.nix-stage1
+            else
+              pkgs.hello;
+        }
+      );
+
+      checks = lib.genAttrs linuxSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          termuxBootstrap = import ./bootstrap.nix { inherit pkgs; };
+          bionicAarch64Pkgs = platforms.mkTermuxPkgs {
+            nixpkgs = nixpkgs.outPath;
+            localSystem = system;
+            arch = "aarch64";
+          };
+          bionicAarch64Probe = bionicAarch64Pkgs.stdenv.mkDerivation {
+            name = "bionic-aarch64-armv82-probe";
+            dontUnpack = true;
+            buildPhase = ''
+              cat > probe.c << 'EOF'
+              #include <stdio.h>
+              #include <stdatomic.h>
+              #include <sys/utsname.h>
+              #ifndef __BIONIC__
+              #error "Expected Android Bionic (__BIONIC__ not defined)!"
+              #endif
+              #ifndef __ARM_FEATURE_ATOMICS
+              #error "Expected ARMv8.1/v8.2-A LSE atomics (__ARM_FEATURE_ATOMICS not defined)!"
+              #endif
+              int main(void) {
+                _Atomic int counter = 41;
+                int prev = atomic_fetch_add(&counter, 1);
+                struct utsname u;
+                uname(&u);
+                printf("BIONIC_AARCH64_ARMV82_RUN_OK api=%d counter=%d->%d machine=%s\n",
+                       __ANDROID_API__, prev, atomic_load(&counter), u.machine);
+                return 0;
+              }
+              EOF
+              $CC -O2 -static -no-pie probe.c -o probe
+            '';
+            installPhase = ''
+              mkdir -p $out/bin
+              cp probe $out/bin/probe
+            '';
+          };
+          iosToolkit = import ./ios/toolkit.nix { inherit pkgs; };
+        in
+        {
+          ios-toolkit = iosToolkit;
+
+          vm-test = import ./tests/vm-test.nix {
+            inherit pkgs;
+            nixStage1 = termuxBootstrap.nixStage1;
+            bionicHelloAarch64 = bionicAarch64Pkgs.hello;
+            inherit bionicAarch64Probe;
+            termuxBootstrap = termuxBootstrap;
+            nixpkgsSrc = nixpkgs.outPath;
+            repoSrc = self;
+          };
+        }
+      );
+
+      # Expose locked nixpkgs for `nix flake update` / local import.
+      legacyPackages = forSystems (system: nixpkgs.legacyPackages.${system});
+    };
+}

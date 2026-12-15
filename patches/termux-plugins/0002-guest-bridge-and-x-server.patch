@@ -1,0 +1,685 @@
+diff --git a/lorie/src/main/cpp/recipes/xkbcomp.cmake b/lorie/src/main/cpp/recipes/xkbcomp.cmake
+index a7a2a33..71cd6ad 100644
+--- a/lorie/src/main/cpp/recipes/xkbcomp.cmake
++++ b/lorie/src/main/cpp/recipes/xkbcomp.cmake
+@@ -4,7 +4,7 @@ file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/X11")
+ 
+ add_custom_command(
+         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ks_tables.h"
+-        COMMAND "/usr/bin/gcc" "-o" "${CMAKE_CURRENT_BINARY_DIR}/makekeys" "${CMAKE_CURRENT_SOURCE_DIR}/libx11/src/util/makekeys.c" "&&"
++        COMMAND "cc" "-o" "${CMAKE_CURRENT_BINARY_DIR}/makekeys" "${CMAKE_CURRENT_SOURCE_DIR}/libx11/src/util/makekeys.c" "&&"
+             "${CMAKE_CURRENT_BINARY_DIR}/makekeys" "keysymdef.h" "XF86keysym.h" "Sunkeysym.h" "DECkeysym.h" "HPkeysym.h" ">" "${CMAKE_CURRENT_BINARY_DIR}/ks_tables.h"
+         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/xorgproto/include/X11"
+         COMMENT "Generating source code (ks_tables.h)"
+diff --git a/lorie/src/main/java/com/termux/x11/CmdEntryPoint.java b/lorie/src/main/java/com/termux/x11/CmdEntryPoint.java
+index 8aebb42..31e9692 100644
+--- a/lorie/src/main/java/com/termux/x11/CmdEntryPoint.java
++++ b/lorie/src/main/java/com/termux/x11/CmdEntryPoint.java
+@@ -306,6 +306,9 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
+         ClassLoader loader = CmdEntryPoint.class.getClassLoader();
+         URL res = loader != null ? loader.getResource(path) : null;
+         String libPath = res != null ? res.getFile().replace("file:", "") : null;
++        // The host app can name the extracted library; a compressed one cannot be loaded from the APK.
++        String override = System.getenv("TERMUX_X11_LIBRARY");
++        if (override != null) libPath = override;
+         if (libPath != null) {
+             try {
+                 System.load(libPath);
+diff --git b/termux-shared/src/main/java/com/termux/shared/termux/shell/GuestBridge.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/GuestBridge.java
+new file mode 100644
+index 0000000..5ea915d
+--- /dev/null
++++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/GuestBridge.java
+@@ -0,0 +1,542 @@
++package com.termux.shared.termux.shell;
++
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.net.LocalServerSocket;
++import android.net.LocalSocket;
++import android.net.LocalSocketAddress;
++import android.util.Log;
++
++import androidx.annotation.NonNull;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.net.InetAddress;
++import java.net.ServerSocket;
++import java.net.Socket;
++import java.nio.charset.StandardCharsets;
++import java.security.SecureRandom;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++
++/**
++ * Lets programs in the gvx guest reach the Android parts that live in this app: Termux:API,
++ * Termux:GUI and Termux:X11.
++ *
++ * <p>Those plugins talk to their clients over Unix sockets, which cannot cross the gvx sandbox:
++ * the guest has its own socket namespace. The guest can, however, dial the host's loopback
++ * (10.0.2.2 in gvx's NAT mode). So the guest side (the {@code guest-bridge} program that plays
++ * {@code am} and {@code termux-x11} in the guest) opens TCP connections to this server, and this
++ * server splices them to Unix sockets in the app's own namespace.
++ *
++ * <p>Wire protocol: the first line of every connection is
++ * {@code BRIDGE1 <token> <verb> [arguments]\n}. Verbs:
++ * <ul>
++ * <li>{@code AM <argc>}, followed by <i>argc</i> arguments, each {@code <length>\n<bytes>}: an
++ *     {@code am broadcast} command line. Only the receivers of Termux:API and Termux:GUI are
++ *     accepted. String extras that name a guest socket ({@link #SOCKET_EXTRAS}) are replaced by a
++ *     fresh socket in the app's namespace. The answer is {@code OK\n}, one
++ *     {@code CHAN <extra> <id>\n} per replaced extra, then {@code END\n}; or {@code ERR <why>\n}.</li>
++ * <li>{@code CHAN <id>}: attaches this connection to the channel of an earlier {@code AM}. After
++ *     the Android side connected to the replacement socket, both are spliced.</li>
++ * <li>{@code X11 <display>}: splices this connection to the X server's socket. The answer is
++ *     {@code OK\n} or {@code ERR <why>\n}.</li>
++ * <li>{@code X11START <display>}: starts the X server (once) and the Termux:X11 activity.</li>
++ * </ul>
++ *
++ * <p>The server listens on the loopback only, and the token (given to the guest's environment)
++ * must match. Whatever runs in the guest can therefore use the phone APIs, just as anything in a
++ * Termux session can.
++ */
++public final class GuestBridge {
++
++    private static final String LOG_TAG = "GuestBridge";
++    private static final String MAGIC = "BRIDGE1";
++
++    /** Extras of an {@code am broadcast} whose value is the name of a socket the sender listens on. */
++    private static final Set<String> SOCKET_EXTRAS = new HashSet<>(Arrays.asList(
++        "socket_input", "socket_output", // Termux:API
++        "mainSocket", "eventSocket"));   // Termux:GUI
++
++    /** Receivers that a guest may broadcast to. */
++    private static final Set<String> RECEIVERS = new HashSet<>(Arrays.asList(
++        "com.termux.api.TermuxApiReceiver",
++        "com.termux.gui.GUIReceiver"));
++
++    /** Extras that identify the client process by its guest pid, which means nothing on the host. */
++    private static final Set<String> IGNORED_EXTRAS = new HashSet<>(Arrays.asList(
++        "api_server_pid", "api_server_uid", "api_server_starttime"));
++
++    private static final String X_SERVER_ENTRY_POINT = "com.termux.x11.CmdEntryPoint";
++    private static final String X_ACTIVITY = "com.termux.x11.MainActivity";
++
++    private static GuestBridge instance;
++
++    private final Context context;
++    private final String token;
++    private final ServerSocket server;
++    private final Map<String, Channel> channels = new HashMap<>();
++    private final SecureRandom random = new SecureRandom();
++    private Process xServer;
++
++    private GuestBridge(Context context) throws IOException {
++        this.context = context.getApplicationContext();
++        this.token = randomHex(16);
++        this.server = new ServerSocket(0, 32, InetAddress.getLoopbackAddress());
++        Thread acceptor = new Thread(this::acceptLoop, "guest-bridge");
++        acceptor.setDaemon(true);
++        acceptor.start();
++    }
++
++    /** The one bridge of this process, started on first use. */
++    @NonNull
++    public static synchronized GuestBridge get(@NonNull Context context) throws IOException {
++        if (instance == null) instance = new GuestBridge(context);
++        return instance;
++    }
++
++    public int getPort() {
++        return server.getLocalPort();
++    }
++
++    @NonNull
++    public String getToken() {
++        return token;
++    }
++
++    // ------------------------------------------------------------------ connections
++
++    private void acceptLoop() {
++        while (!server.isClosed()) {
++            try {
++                Socket socket = server.accept();
++                Thread t = new Thread(() -> handle(socket), "guest-bridge-connection");
++                t.setDaemon(true);
++                t.start();
++            } catch (IOException e) {
++                if (!server.isClosed()) Log.e(LOG_TAG, "accept failed", e);
++            }
++        }
++    }
++
++    private void handle(Socket socket) {
++        boolean keep = false;
++        try {
++            socket.setTcpNoDelay(true);
++            InputStream in = socket.getInputStream();
++            OutputStream out = socket.getOutputStream();
++            socket.setSoTimeout(10000);
++            String[] header = readLine(in).split(" ");
++            socket.setSoTimeout(0);
++            if (header.length < 3 || !MAGIC.equals(header[0]) || !constantTimeEquals(token, header[1])) {
++                reply(out, "ERR bad request");
++                return;
++            }
++            switch (header[2]) {
++                case "AM":
++                    handleAm(in, out, Integer.parseInt(header[3]));
++                    break;
++                case "CHAN":
++                    keep = handleChannel(socket, header[3]);
++                    break;
++                case "X11":
++                    keep = handleX11(socket, Integer.parseInt(header[3]));
++                    break;
++                case "X11START":
++                    handleX11Start(out, Integer.parseInt(header[3]));
++                    break;
++                default:
++                    reply(out, "ERR unknown verb");
++            }
++        } catch (Exception e) {
++            Log.w(LOG_TAG, "request failed", e);
++        } finally {
++            if (!keep) closeQuietly(socket);
++        }
++    }
++
++    // ------------------------------------------------------------------ am broadcast
++
++    private void handleAm(InputStream in, OutputStream out, int argc) throws IOException {
++        if (argc < 1 || argc > 512) {
++            reply(out, "ERR bad argument count");
++            return;
++        }
++        List<String> args = new ArrayList<>();
++        for (int i = 0; i < argc; i++) {
++            int length = Integer.parseInt(readLine(in));
++            if (length < 0 || length > (1 << 20)) {
++                reply(out, "ERR argument too long");
++                return;
++            }
++            args.add(new String(readFully(in, length), StandardCharsets.UTF_8));
++        }
++
++        List<Channel> opened = new ArrayList<>();
++        try {
++            Intent intent = parseBroadcast(args, opened);
++            StringBuilder answer = new StringBuilder("OK\n");
++            for (Channel channel : opened) answer.append("CHAN ").append(channel.extra).append(' ').append(channel.id).append('\n');
++            answer.append("END");
++            reply(out, answer.toString());
++            for (Channel channel : opened) channel.start();
++            context.sendBroadcast(intent);
++        } catch (IllegalArgumentException e) {
++            for (Channel channel : opened) channel.close();
++            reply(out, "ERR " + e.getMessage());
++        } catch (IOException e) {
++            for (Channel channel : opened) channel.close();
++            throw e;
++        }
++    }
++
++    /** Translates {@code am broadcast ...}. String extras that are guest sockets get a channel each. */
++    private Intent parseBroadcast(List<String> args, List<Channel> opened) throws IOException {
++        if (!"broadcast".equals(args.get(0))) throw new IllegalArgumentException("only am broadcast is supported");
++        Intent intent = new Intent();
++        String className = null;
++        for (int i = 1; i < args.size(); i++) {
++            String option = args.get(i);
++            switch (option) {
++                case "--user": case "-p": case "--receiver-permission": case "-f": case "--es-null":
++                    i++; // accepted and ignored
++                    break;
++                case "--receiver-foreground": case "--include-stopped-packages": case "--allow-background-activity-starts":
++                    break;
++                case "-n": {
++                    String component = next(args, ++i, option);
++                    int slash = component.indexOf('/');
++                    if (slash < 1) throw new IllegalArgumentException("bad component");
++                    String cls = component.substring(slash + 1);
++                    className = cls.startsWith(".") ? component.substring(0, slash) + cls : cls;
++                    break;
++                }
++                case "-a":
++                    intent.setAction(next(args, ++i, option));
++                    break;
++                case "-e": case "--es": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    if (IGNORED_EXTRAS.contains(key)) break;
++                    if (SOCKET_EXTRAS.contains(key)) {
++                        Channel channel = new Channel(key);
++                        opened.add(channel);
++                        value = channel.hostSocketName;
++                    }
++                    intent.putExtra(key, value);
++                    break;
++                }
++                case "--ez": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    intent.putExtra(key, Boolean.parseBoolean(value));
++                    break;
++                }
++                case "--ei": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    if (IGNORED_EXTRAS.contains(key)) break;
++                    intent.putExtra(key, Integer.parseInt(value));
++                    break;
++                }
++                case "--el": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    if (IGNORED_EXTRAS.contains(key)) break;
++                    intent.putExtra(key, Long.parseLong(value));
++                    break;
++                }
++                case "--ef": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    intent.putExtra(key, Float.parseFloat(value));
++                    break;
++                }
++                case "--esa": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    intent.putExtra(key, value.split(",", -1));
++                    break;
++                }
++                case "--eia": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    String[] parts = value.split(",");
++                    int[] numbers = new int[parts.length];
++                    for (int j = 0; j < parts.length; j++) numbers[j] = Integer.parseInt(parts[j]);
++                    intent.putExtra(key, numbers);
++                    break;
++                }
++                case "--ela": {
++                    String key = next(args, ++i, option), value = next(args, ++i, option);
++                    String[] parts = value.split(",");
++                    long[] numbers = new long[parts.length];
++                    for (int j = 0; j < parts.length; j++) numbers[j] = Long.parseLong(parts[j]);
++                    intent.putExtra(key, numbers);
++                    break;
++                }
++                default:
++                    throw new IllegalArgumentException("unsupported option " + option);
++            }
++        }
++        if (className == null || !RECEIVERS.contains(className))
++            throw new IllegalArgumentException("receiver not allowed");
++        intent.setComponent(new ComponentName(context.getPackageName(), className));
++        return intent;
++    }
++
++    private static String next(List<String> args, int index, String option) {
++        if (index >= args.size()) throw new IllegalArgumentException("missing value for " + option);
++        return args.get(index);
++    }
++
++    /** A pair of sockets: the app's side (an abstract server) and the guest's connection to it. */
++    private final class Channel {
++        final String id = randomHex(8);
++        final String extra;
++        final String hostSocketName = "n.n3a.b." + randomHex(8);
++        final LocalServerSocket local;
++        final CountDownLatch attached = new CountDownLatch(1);
++        volatile Socket tcp;
++
++        Channel(String extra) throws IOException {
++            this.extra = extra;
++            this.local = new LocalServerSocket(hostSocketName);
++            synchronized (channels) {
++                channels.put(id, this);
++            }
++        }
++
++        void start() {
++            Thread t = new Thread(this::run, "guest-bridge-channel");
++            t.setDaemon(true);
++            t.start();
++        }
++
++        private void run() {
++            LocalSocket app = null;
++            try {
++                // The plugin connects within moments; give up after a minute.
++                Thread watchdog = new Thread(() -> {
++                    try {
++                        Thread.sleep(60000);
++                    } catch (InterruptedException ignored) {
++                        return;
++                    }
++                    closeQuietly(local);
++                });
++                watchdog.setDaemon(true);
++                watchdog.start();
++                app = local.accept();
++                watchdog.interrupt();
++                closeQuietly(local);
++                if (!attached.await(30, TimeUnit.SECONDS)) return;
++                splice(app, tcp);
++            } catch (Exception e) {
++                Log.w(LOG_TAG, "channel " + extra + " failed", e);
++            } finally {
++                close();
++                closeQuietly(app);
++            }
++        }
++
++        void close() {
++            synchronized (channels) {
++                channels.remove(id);
++            }
++            closeQuietly(local);
++            closeQuietly(tcp);
++        }
++    }
++
++    private boolean handleChannel(Socket socket, String id) throws IOException {
++        Channel channel;
++        synchronized (channels) {
++            channel = channels.get(id);
++        }
++        if (channel == null) {
++            reply(socket.getOutputStream(), "ERR no such channel");
++            return false;
++        }
++        channel.tcp = socket;
++        channel.attached.countDown();
++        return true; // the channel thread owns the socket now
++    }
++
++    // ------------------------------------------------------------------ Termux:X11
++
++    private File xSocket(int display) {
++        return new File(context.getCacheDir(), ".X11-unix/X" + display);
++    }
++
++    private boolean handleX11(Socket socket, int display) throws IOException {
++        File path = xSocket(display);
++        LocalSocket x = new LocalSocket();
++        try {
++            x.connect(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
++        } catch (IOException e) {
++            closeQuietly(x);
++            reply(socket.getOutputStream(), "ERR X server not running");
++            return false;
++        }
++        reply(socket.getOutputStream(), "OK");
++        Thread t = new Thread(() -> {
++            try {
++                splice(x, socket);
++            } catch (Exception e) {
++                Log.w(LOG_TAG, "X11 relay ended", e);
++            } finally {
++                closeQuietly(x);
++                closeQuietly(socket);
++            }
++        }, "guest-bridge-x11");
++        t.setDaemon(true);
++        t.start();
++        return true;
++    }
++
++    private synchronized void handleX11Start(OutputStream out, int display) throws IOException {
++        try {
++            if (xServer == null || !isAlive(xServer)) xServer = startXServer(display);
++            for (int i = 0; i < 100 && !xSocket(display).exists(); i++) Thread.sleep(100);
++            if (!xSocket(display).exists()) {
++                reply(out, "ERR the X server did not start; see " + new File(context.getCacheDir(), "x11.log"));
++                return;
++            }
++            Intent activity = new Intent(Intent.ACTION_MAIN)
++                .setComponent(new ComponentName(context.getPackageName(), X_ACTIVITY))
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++            context.startActivity(activity);
++            reply(out, "OK");
++        } catch (Exception e) {
++            reply(out, "ERR " + e);
++        }
++    }
++
++    /**
++     * Starts Termux:X11's server the way its own loader does: {@code app_process} with this APK as
++     * class path and {@code CmdEntryPoint} as main class. The server then draws on the surface of
++     * the Termux:X11 activity, which is part of this app.
++     */
++    private Process startXServer(int display) throws IOException {
++        File cache = context.getCacheDir();
++        File xkb = new File(context.getFilesDir(), "usr/share/X11/xkb");
++        XkbData.ensureInstalled(context, xkb);
++        //noinspection ResultOfMethodCallIgnored
++        new File(cache, ".X11-unix").mkdirs();
++        List<String> command = new ArrayList<>(Arrays.asList(
++            "/system/bin/app_process", "-Xnoimage-dex2oat", "/", "--nice-name=termux-x11 :" + display,
++            X_SERVER_ENTRY_POINT, ":" + display, "-ac"));
++        ProcessBuilder builder = new ProcessBuilder(command)
++            .directory(context.getFilesDir())
++            .redirectErrorStream(true)
++            .redirectOutput(ProcessBuilder.Redirect.appendTo(new File(cache, "x11.log")));
++        Map<String, String> env = builder.environment();
++        env.remove("LD_LIBRARY_PATH");
++        env.remove("LD_PRELOAD");
++        env.put("CLASSPATH", context.getPackageCodePath());
++        env.put("TMPDIR", cache.getPath());
++        env.put("XKB_CONFIG_ROOT", xkb.getPath());
++        // The APK keeps its libraries compressed; the extracted copy can be loaded by path.
++        env.put("TERMUX_X11_LIBRARY", new File(context.getApplicationInfo().nativeLibraryDir, "libXlorie.so").getPath());
++        return builder.start();
++    }
++
++    private static boolean isAlive(Process process) {
++        try {
++            process.exitValue();
++            return false;
++        } catch (IllegalThreadStateException e) {
++            return true;
++        }
++    }
++
++    // ------------------------------------------------------------------ helpers
++
++    /** Copies both ways until both directions have ended, propagating end of stream as a half-close. */
++    private static void splice(LocalSocket local, Socket tcp) throws IOException, InterruptedException {
++        Thread toTcp = new Thread(() -> {
++            try {
++                copy(local.getInputStream(), tcp.getOutputStream());
++            } catch (IOException ignored) {
++            } finally {
++                try {
++                    tcp.shutdownOutput();
++                } catch (IOException ignored) {
++                }
++            }
++        }, "guest-bridge-splice");
++        toTcp.setDaemon(true);
++        toTcp.start();
++        try {
++            copy(tcp.getInputStream(), local.getOutputStream());
++        } catch (IOException ignored) {
++        } finally {
++            try {
++                local.shutdownOutput();
++            } catch (IOException ignored) {
++            }
++        }
++        toTcp.join();
++    }
++
++    private static void copy(InputStream in, OutputStream out) throws IOException {
++        byte[] buffer = new byte[1 << 16];
++        for (int n; (n = in.read(buffer)) > 0; ) {
++            out.write(buffer, 0, n);
++            out.flush();
++        }
++    }
++
++    private static String readLine(InputStream in) throws IOException {
++        ByteArrayOutputStream line = new ByteArrayOutputStream();
++        for (int b; (b = in.read()) != '\n'; ) {
++            if (b < 0 || line.size() > 4096) throw new IOException("bad header");
++            line.write(b);
++        }
++        return line.toString("UTF-8");
++    }
++
++    private static byte[] readFully(InputStream in, int length) throws IOException {
++        byte[] data = new byte[length];
++        for (int offset = 0; offset < length; ) {
++            int n = in.read(data, offset, length - offset);
++            if (n < 0) throw new IOException("short read");
++            offset += n;
++        }
++        return data;
++    }
++
++    private static void reply(OutputStream out, String line) throws IOException {
++        out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
++        out.flush();
++    }
++
++    private String randomHex(int bytes) {
++        byte[] data = new byte[bytes];
++        random.nextBytes(data);
++        StringBuilder hex = new StringBuilder();
++        for (byte b : data) hex.append(String.format("%02x", b));
++        return hex.toString();
++    }
++
++    private static boolean constantTimeEquals(String a, String b) {
++        byte[] x = a.getBytes(StandardCharsets.UTF_8), y = b.getBytes(StandardCharsets.UTF_8);
++        int diff = x.length ^ y.length;
++        for (int i = 0; i < Math.min(x.length, y.length); i++) diff |= x[i] ^ y[i];
++        return diff == 0;
++    }
++
++    private static void closeQuietly(Object closeable) {
++        try {
++            if (closeable instanceof Socket) ((Socket) closeable).close();
++            else if (closeable instanceof LocalSocket) ((LocalSocket) closeable).close();
++            else if (closeable instanceof LocalServerSocket) ((LocalServerSocket) closeable).close();
++        } catch (IOException ignored) {
++        }
++    }
++}
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/GvxGuest.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/GvxGuest.java
+index b053df7..72fb09f 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/shell/GvxGuest.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/GvxGuest.java
+@@ -40,6 +40,9 @@ public final class GvxGuest {
+     /** Name of the named gvx volume that keeps the guest's root file system between sessions. */
+     public static final String ROOTFS_VOLUME = "guest-root";
+ 
++    /** The host's loopback, as seen from a guest in gvx's NAT mode. */
++    private static final String BRIDGE_HOST = "10.0.2.2";
++
+     private static final String EXECUTABLE = "librungvx.so";
+     private static final String ASSET = "guest.tar";
+     private static final String MARKER = ".guest-loaded";
+@@ -127,6 +130,20 @@ public final class GvxGuest {
+             arguments.add("--host-dns");
+             arguments.add(server);
+         }
++        // How the guest reaches Termux:API, Termux:GUI and Termux:X11 in this app (GuestBridge).
++        try {
++            GuestBridge bridge = GuestBridge.get(context);
++            arguments.add("-e");
++            arguments.add("GUEST_BRIDGE_HOST=" + BRIDGE_HOST);
++            arguments.add("-e");
++            arguments.add("GUEST_BRIDGE_PORT=" + bridge.getPort());
++            arguments.add("-e");
++            arguments.add("GUEST_BRIDGE_TOKEN=" + bridge.getToken());
++            arguments.add("-e");
++            arguments.add("DISPLAY=:0");
++        } catch (IOException e) {
++            // Without the bridge the guest is still a working terminal.
++        }
+         arguments.add(IMAGE);
+         arguments.add("/usr/bin/bash");
+         arguments.add("-l");
+diff --git b/termux-shared/src/main/java/com/termux/shared/termux/shell/XkbData.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/XkbData.java
+new file mode 100644
+index 0000000..8ca1a9f
+--- /dev/null
++++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/XkbData.java
+@@ -0,0 +1,69 @@
++package com.termux.shared.termux.shell;
++
++import android.content.Context;
++import android.content.pm.PackageManager;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipInputStream;
++
++/**
++ * The keyboard layouts that Termux:X11's X server compiles keymaps from. The build ships them as
++ * the asset {@code xkb.zip} (taken from nixpkgs' {@code xkeyboard_config}); they are unpacked
++ * once per app version.
++ */
++final class XkbData {
++
++    private static final String ASSET = "xkb.zip";
++    private static final String MARKER = ".installed-for";
++
++    private XkbData() {
++    }
++
++    static synchronized void ensureInstalled(Context context, File directory) throws IOException {
++        String version;
++        try {
++            version = Long.toString(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime);
++        } catch (PackageManager.NameNotFoundException e) {
++            throw new IOException(e);
++        }
++        File marker = new File(directory, MARKER);
++        if (marker.isFile() && version.equals(read(marker))) return;
++
++        try (ZipInputStream zip = new ZipInputStream(context.getAssets().open(ASSET))) {
++            String root = directory.getCanonicalPath() + File.separator;
++            for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
++                File target = new File(directory, entry.getName());
++                if (!target.getCanonicalPath().startsWith(root)) throw new IOException("bad entry " + entry.getName());
++                if (entry.isDirectory()) {
++                    //noinspection ResultOfMethodCallIgnored
++                    target.mkdirs();
++                    continue;
++                }
++                //noinspection ResultOfMethodCallIgnored
++                target.getParentFile().mkdirs();
++                try (OutputStream out = new FileOutputStream(target)) {
++                    byte[] buffer = new byte[1 << 15];
++                    for (int n; (n = zip.read(buffer)) > 0; ) out.write(buffer, 0, n);
++                }
++            }
++        }
++        try (OutputStream out = new FileOutputStream(marker)) {
++            out.write(version.getBytes());
++        }
++    }
++
++    private static String read(File file) throws IOException {
++        try (InputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
++            byte[] buffer = new byte[256];
++            for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
++            return out.toString("UTF-8");
++        }
++    }
++}

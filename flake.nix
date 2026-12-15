@@ -1,0 +1,372 @@
+{
+  description = "sixos-based aarch64 guest userland with a compressed Btrfs root";
+
+  nixConfig = {
+    extra-substituters = [ "https://nix3a.cachix.org" ];
+    extra-trusted-public-keys = [
+      "nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc="
+    ];
+  };
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    sixos = {
+      url = "git+https://codeberg.org/amjoseph/sixos?rev=fd7259a6c736e0b21a90be79c89be9a3a093ccf9&shallow=1";
+      flake = false;
+    };
+    infuse = {
+      url = "git+https://codeberg.org/amjoseph/infuse.nix?ref=refs/tags/v2.7&rev=fb79a7663a229c41400256359882261fc23f001a&shallow=1";
+      flake = false;
+    };
+
+    # Upstream sources we patch with `applyPatches` (see sources.nix).
+    # Switch 2 launcher (NX2Linux 0.5.1 Local RC1) and the LKL kernel it pins.
+    nx2linux = {
+      url = "github:EreCore/NX2Linux/2ff8c2f97801c059d0a00fa2226ceb0bdc116e3a";
+      flake = false;
+    };
+    lkl = {
+      url = "github:lkl/linux/642b93a78e92460fa95bb9fab0c9ed9565f3173d";
+      flake = false;
+    };
+    # Android: Termux's terminal app, and gVisor Everywhere to sandbox the guest.
+    termux-app = {
+      url = "github:termux/termux-app/29e2f153cbc2434c7a448b16125cd800889ccf15";
+      flake = false;
+    };
+    gvx = {
+      url = "github:gfire-sigs/gvx/391a90bd6990f61388d39a7698927f3f1516ba9b";
+      flake = false;
+    };
+    # Termux plugins that are merged into the one Android app (sources.nix).
+    # Termux:X11 carries the X.Org sources as submodules.
+    termux-api = {
+      url = "github:termux/termux-api/7d907a41dc4812a0177c0afa1afe2263c7bd165c";
+      flake = false;
+    };
+    termux-api-package = {
+      url = "github:termux/termux-api-package/24e3583e6da0eab596a072f384630f58a9ea2278";
+      flake = false;
+    };
+    termux-gui = {
+      url = "github:termux/termux-gui/be24a5f34681096a788a6b0559caf833f87bd691";
+      flake = false;
+    };
+    termux-x11 = {
+      url = "git+https://github.com/termux/termux-x11?submodules=1&rev=707567901d8412f68eacef384b918fcb609d7dc8";
+      flake = false;
+    };
+    # iOS: LinuxRunner (ARM64 userspace interpreter, no kernel) and Kernarium
+    # (User-mode Linux kernel + userspace interpreter).
+    linuxrunner = {
+      url = "github:mxhm11cr/LinuxRunner/f97a5264a55344002222c26d5fa8732aac3c6f6c";
+      flake = false;
+    };
+    kernarium = {
+      url = "github:imxieyi/Kernarium/7c5d3382c3bdda81eb94c5da0f95de3b5493b41e";
+      flake = false;
+    };
+    # Android backend: Nix in the app home without root, userns or proot.
+    # Short app id (n.n3a) keeps /data/data/... paths short enough to patch.
+    nix-rootless.url = "git+https://tangled.org/superkenvery.tngl.sh/nix-rootless?rev=5a067839f7c15236f8ff5ca718d311260a48632c";
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      sixos,
+      infuse,
+      nx2linux,
+      lkl,
+      termux-app,
+      gvx,
+      termux-api,
+      termux-api-package,
+      termux-gui,
+      termux-x11,
+      linuxrunner,
+      kernarium,
+      nix-rootless,
+    }@inputs:
+    let
+      lib = nixpkgs.lib;
+
+      # Systems we can *build the disk* on. The guest itself is always aarch64.
+      hostSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forHosts = f: lib.genAttrs hostSystems (system: f nixpkgs.legacyPackages.${system});
+      # The guest comes in two flavors with the same userland and /etc:
+      #   mkGuest       sixos: an s6/s6-rc service graph, with `six-guest`
+      #   mkPlainGuest  no sixos, no s6: a shell and the setup script
+      mkGuest = pkgs: pkgs.callPackage ./six-guest.nix { inherit sixos infuse; };
+      mkPlainGuest = pkgs: pkgs.callPackage ./plain-guest.nix { };
+      # Platforms mkTargets builds a guest for. Same architecture can still
+      # differ (android, switch2 and ios are all aarch64).
+      allPlatforms = [
+        "default"
+        "android"
+        "switch2"
+        "ios"
+        "windows"
+        "linux"
+      ];
+      platforms = allPlatforms;
+      bridgePackages =
+        pkgs:
+        (import ./guest-bridge.nix {
+          inherit pkgs;
+          termuxApiPackage = termux-api-package;
+        }).packages;
+
+      # Everything built from a guest, for the host `pkgs`. `guestFor` is
+      #   pkgs: { platform, extraPackages ? [ ], options ? { }, user ? { } }: guest
+      # `platforms` picks which launchers to build (default: all). Same CPU can
+      # still differ per platform; `platformOptions.<name>` is passed through as
+      # `options` (Android-only flakes, per-platform knobs, …).
+      #   shared    tools, SDKs, patched upstream trees
+      #   perGuest  disk images, folder, archives and launcher bundles
+      mkTargets =
+        {
+          pkgs,
+          guestFor,
+          platforms ? allPlatforms,
+          platformOptions ? { },
+        }:
+        let
+          guestPkgs = nixpkgs.legacyPackages;
+          aarch64 = guestPkgs.aarch64-linux;
+          x86_64 = guestPkgs.x86_64-linux;
+          want = p: builtins.elem p platforms;
+          call =
+            cpu: platform: extra:
+            guestFor cpu {
+              inherit platform;
+              extraPackages = extra;
+              options = platformOptions.${platform} or { };
+            };
+          # Only instantiate guests for enabled platforms (and linux for local try).
+          guests =
+            { }
+            // lib.optionalAttrs (want "default") {
+              default = call aarch64 "default" [ ];
+            }
+            // lib.optionalAttrs (want "switch2") {
+              switch2 = call aarch64 "switch2" [ ];
+            }
+            // lib.optionalAttrs (want "android") {
+              android = call aarch64 "android" (bridgePackages aarch64);
+            }
+            // lib.optionalAttrs (want "ios") {
+              ios = call aarch64 "ios" [ ];
+            }
+            // lib.optionalAttrs (want "windows") {
+              windows-amd64 = call x86_64 "windows" [ ];
+              windows-arm64 = call aarch64 "windows" [ ];
+            }
+            // lib.optionalAttrs (want "linux") {
+              linux = call pkgs "linux" [ ];
+            };
+          # Layouts: prefer default, else the sole enabled aarch64 guest, else linux.
+          layoutGuest =
+            guests.default or guests.android or guests.switch2 or guests.ios or guests.linux
+              or (throw "mkTargets: enable at least one of default, android, switch2, ios, linux");
+          guestPackages = import ./guest-packages.nix {
+            inherit pkgs;
+            guest = layoutGuest;
+          };
+          launcher = import ./launcher-packages.nix {
+            inherit pkgs inputs guests;
+            enablePlatforms = platforms;
+          };
+          hostDir =
+            if guests ? linux then
+              import ./guest-folder.nix {
+                inherit pkgs;
+                inherit
+                  (import ./guest-image.nix {
+                    inherit pkgs;
+                    guest = guests.linux;
+                  })
+                  tree
+                  ;
+              }
+            else
+              null;
+        in
+        {
+          inherit (launcher) shared;
+          perGuest =
+            guestPackages
+            // launcher.perGuest
+            // lib.optionalAttrs (hostDir != null) {
+              run-guest-dir = import ./guest-run.nix {
+                inherit pkgs;
+                dir = hostDir;
+              };
+              test-init = import ./guest-init-test.nix {
+                inherit pkgs;
+                dir = hostDir;
+              };
+            };
+        };
+
+      flavors = {
+        sixos = mkGuest;
+        plain = mkPlainGuest;
+      };
+      packagesFor =
+        pkgs:
+        let
+          targets = lib.mapAttrs (_: guestFor: mkTargets { inherit pkgs guestFor; }) flavors;
+        in
+        targets.sixos.shared
+        // targets.sixos.perGuest
+        // lib.mapAttrs' (n: v: lib.nameValuePair "${n}-plain" v) (
+          removeAttrs targets.plain.perGuest [ "default" ]
+        );
+
+      serviceTests = forHosts (pkgs: import ./service-check.nix { inherit pkgs mkGuest; });
+    in
+    {
+      lib = {
+        inherit
+          mkGuest
+          mkPlainGuest
+          mkTargets
+          bridgePackages
+          platforms
+          allPlatforms
+          ;
+        mkImage = args: import ./guest-image.nix args;
+        # mkOneshot / mkLongrun / compile for writing sixos services.
+        mkServices =
+          pkgs:
+          import ./six-services.nix {
+            inherit pkgs sixos infuse;
+          };
+        # `packages` for your flake: every layout and launcher, built from
+        # your guest. See templates/guest.
+        mkPackages =
+          {
+            system,
+            guestFor,
+            platforms ? allPlatforms,
+            platformOptions ? { },
+          }:
+          let
+            targets = mkTargets {
+              pkgs = nixpkgs.legacyPackages.${system};
+              inherit guestFor platforms platformOptions;
+            };
+          in
+          targets.shared // targets.perGuest;
+        # Only what is built from the guest (no tools, SDKs, patched sources),
+        # for a second guest next to the first.
+        mkGuestPackages =
+          {
+            system,
+            guestFor,
+            platforms ? allPlatforms,
+            platformOptions ? { },
+          }:
+          removeAttrs
+            (mkTargets {
+              pkgs = nixpkgs.legacyPackages.${system};
+              inherit guestFor platforms platformOptions;
+            }).perGuest
+            [ "default" ];
+      };
+
+      templates.default = {
+        path = ./templates/guest;
+        description = "Your own guest configuration (sixos or plain) on top of nix3a";
+      };
+
+      packages = forHosts packagesFor;
+      checks = lib.mapAttrs (
+        system: tests:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          plainTree =
+            (import ./guest-image.nix {
+              inherit pkgs;
+              guest = mkPlainGuest pkgs { };
+            }).tree;
+        in
+        let
+          packages = packagesFor pkgs;
+          # Every patched upstream tree still applies (applyPatches).
+          sources = {
+            inherit (packages)
+              nx2linux-source
+              termux-source
+              termux-merged-source
+              gvx-source
+              linuxrunner-source
+              kernarium-source
+              ;
+          };
+        in
+        {
+          services = tests.check;
+          guest-bridge =
+            (import ./guest-bridge.nix {
+              inherit pkgs;
+              termuxApiPackage = termux-api-package;
+            }).test;
+          # The plain guest has the same userland and none of sixos.
+          plain-guest = pkgs.runCommand "plain-guest-check" { } ''
+            test -x ${plainTree}/usr/bin/bash
+            test -x ${plainTree}/usr/bin/init
+            test ! -e ${plainTree}/usr/bin/s6-rc
+            test ! -e ${plainTree}/usr/bin/six-guest
+            grep -q 'nx2linux-first-login' ${plainTree}/etc/profile
+            bash -n ${plainTree}/etc/profile
+            bash -n ${plainTree}/usr/bin/init
+            touch $out
+          '';
+          # Android gets the bridge (`am`); the default aarch64 guest does not.
+          # Proves mkTargets builds a distinct guest per platform.
+          android-platform =
+            let
+              aarch64 = nixpkgs.legacyPackages.aarch64-linux;
+              defaultTree =
+                (import ./guest-image.nix {
+                  inherit pkgs;
+                  guest = mkGuest aarch64 { platform = "default"; };
+                }).tree;
+              androidTree =
+                (import ./guest-image.nix {
+                  inherit pkgs;
+                  guest = mkGuest aarch64 {
+                    platform = "android";
+                    extraPackages = bridgePackages aarch64;
+                  };
+                }).tree;
+            in
+            pkgs.runCommand "android-platform-check" { } ''
+              test -x ${androidTree}/usr/bin/am
+              test -x ${androidTree}/usr/bin/termux-x11
+              test ! -e ${defaultTree}/usr/bin/am
+              test ! -e ${defaultTree}/usr/bin/termux-x11
+              touch $out
+            '';
+
+        }
+        // sources
+      ) serviceTests;
+      apps = lib.mapAttrs (_: tests: {
+        test-services = {
+          type = "app";
+          program = "${tests.smoke}/bin/six-guest-smoke-test";
+          meta.description = "Smoke-test the sixos guest supervisor on the local Linux host";
+        };
+      }) serviceTests;
+
+      formatter = forHosts (pkgs: pkgs.nixfmt);
+    };
+}

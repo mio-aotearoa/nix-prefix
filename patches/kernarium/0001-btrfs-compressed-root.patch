@@ -1,0 +1,297 @@
+diff --git a/Kernarium/Kernarium/ContentView.swift b/Kernarium/Kernarium/ContentView.swift
+
+--- a/Kernarium/Kernarium/ContentView.swift
++++ b/Kernarium/Kernarium/ContentView.swift
+@@ -1161,14 +1161,14 @@ final class EmulatorLauncher: ObservableObject, SpaceRun {
+     /// A plain image boots read-only under a disposable overlay disk, which is
+     /// recreated every launch and holds no state worth keeping.
+     private func prepareImageBoot(rootfs: URL) -> PreparedBoot? {
+-        if rootfs.pathExtension.lowercased() == "ext4" {
++        if ["ext4", "btrfs"].contains(rootfs.pathExtension.lowercased()) {
+             do {
+                 try FileManager.default.setAttributes(
+                     [.posixPermissions: 0o444],
+                     ofItemAtPath: rootfs.path
+                 )
+             } catch {
+-                print("Kernarium: cannot seal the ext4 rootfs read-only")
++                print("Kernarium: cannot seal the \(rootfs.pathExtension) rootfs read-only")
+                 return nil
+             }
+         }
+diff --git a/Kernarium/Kernarium/EmulatorConfiguration.swift b/Kernarium/Kernarium/EmulatorConfiguration.swift
+
+--- a/Kernarium/Kernarium/EmulatorConfiguration.swift
++++ b/Kernarium/Kernarium/EmulatorConfiguration.swift
+@@ -455,7 +455,8 @@ enum RootfsImage {
+         guard !filename.isEmpty,
+             (filename as NSString).lastPathComponent == filename,
+             namesOnKernelCommandLine(filename),
+-            pathExtension == "erofs" || pathExtension == "ext4" || pathExtension == GuestBundle.pathExtension
++            pathExtension == "erofs" || pathExtension == "ext4" || pathExtension == "btrfs"
++                || pathExtension == GuestBundle.pathExtension
+         else {
+             return nil
+         }
+diff --git a/Kernarium/README.md b/Kernarium/README.md
+
+--- a/Kernarium/README.md
++++ b/Kernarium/README.md
+@@ -99,6 +99,13 @@ removed on exit. `/init` mounts the read-only rootfs on `ubd0` beneath a fresh
+ sparse ext4 overlay (`kernarium-overlay.ext4`) on `ubd1` and switches root into
+ `/sbin/init` (`graphical.target`).
+ 
++A rootfs named `*.btrfs` is a sealed Btrfs derivative, handled like `*.ext4`:
++attached read-only, mounted as a Btrfs lower layer, and its zstd extents are
++read as they are stored. Its writable layer on `ubd1` is formatted as Btrfs by
++the image's own `/usr/bin/mkfs.btrfs` (run chrooted in the lower layer) and
++mounted with `compress=zstd:3`, so new writes are compressed as well. The
++image must provide `/sbin/init`, `/usr/bin/mkfs.btrfs`, `/dev` and `/proc`.
++
+ The runtime edits no image and types nothing on the console: accounts, groups,
+ display-manager policy, and networking belong to the image (carried by KDE,
+ Phrog, and postmarketOS under
+diff --git a/Kernarium/Runtime/KernariumRuntime.mm b/Kernarium/Runtime/KernariumRuntime.mm
+
+--- a/Kernarium/Runtime/KernariumRuntime.mm
++++ b/Kernarium/Runtime/KernariumRuntime.mm
+@@ -1371,7 +1371,13 @@ bool usableFile(const char* path)
+     return std::filesystem::is_regular_file(path, error) && !error;
+ }
+ 
+-bool ext4Rootfs(const char* path)
++/* The filesystem of a rootfs image, by its extension: an EROFS image, or a
++ * writable-format derivative (ext4 or Btrfs) that the application seals
++ * read-only. A Btrfs image keeps the zstd extents it was built with, and the
++ * guest's writable layer on it is compressed too. */
++enum class RootfsKind { erofs, ext4, btrfs };
++
++RootfsKind rootfsKind(const char* path)
+ {
+     std::string extension = std::filesystem::path {path}.extension().string();
+     std::transform(
+@@ -1381,12 +1387,16 @@ bool ext4Rootfs(const char* path)
+         [](unsigned char character) {
+             return static_cast<char>(std::tolower(character));
+         });
+-    return extension == ".ext4";
++    if (extension == ".ext4")
++        return RootfsKind::ext4;
++    if (extension == ".btrfs")
++        return RootfsKind::btrfs;
++    return RootfsKind::erofs;
+ }
+ 
+-bool immutableExt4Rootfs(const char* path)
++bool immutableDerivativeRootfs(const char* path)
+ {
+-    if (!ext4Rootfs(path))
++    if (rootfsKind(path) == RootfsKind::erofs)
+         return true;
+     std::error_code error;
+     const auto permissions = std::filesystem::status(path, error).permissions();
+@@ -1573,12 +1583,19 @@ std::string fbconFontArgument(uint32_t dotsPerInch)
+  * overlay whose writable layer is a fresh ext4 filesystem on the overlay
+  * disk, ubd1, and then the image's own init. Kernarium/README.md and
+  * tools/rootfs/boot-ramdisk/README.md own the contract. */
+-std::string bootParameters(bool ext4Image)
++std::string bootParameters(RootfsKind kind)
+ {
+     std::string parameters {"UML_BOOT_ROOT=/dev/ubda\nUML_BOOT_ROOT_TYPE="};
+-    parameters.append(ext4Image ? "ext4" : "erofs");
+     parameters.append(
+-        "\nUML_BOOT_UPPER=ext4\n"
++        kind == RootfsKind::btrfs ? "btrfs"
++        : kind == RootfsKind::ext4 ? "ext4"
++                                   : "erofs");
++    /* A Btrfs image formats and mounts its writable layer as Btrfs as well,
++     * compressed with zstd:3 (UML_BOOT_BTRFS_COMPRESS). */
++    parameters.append(
++        kind == RootfsKind::btrfs ? "\nUML_BOOT_UPPER=btrfs\n"
++                                  : "\nUML_BOOT_UPPER=ext4\n");
++    parameters.append(
+         "UML_BOOT_UPPER_DEVICE=/dev/ubdb\n"
+         "UML_BOOT_ENTRY=/sbin/init\n");
+     return parameters;
+@@ -1592,7 +1609,7 @@ class RunInitrd final {
+ public:
+     /* `payload` is a padded newc segment appended after the runtime's own,
+      * whose files replace the runtime's. */
+-    RunInitrd(bool ext4Image, std::span<const std::byte> payload)
++    RunInitrd(RootfsKind rootfs, std::span<const std::byte> payload)
+     {
+         const std::filesystem::path directory {
+             NSTemporaryDirectory().fileSystemRepresentation};
+@@ -1624,7 +1641,7 @@ public:
+                     uml_boot_init_end - uml_boot_init_start)}),
+             0755,
+             0);
+-        const std::string parameters = bootParameters(ext4Image);
++        const std::string parameters = bootParameters(rootfs);
+         archive.addFile(
+             "/boot.env",
+             std::as_bytes(std::span {parameters.data(), parameters.size()}),
+@@ -1714,7 +1731,7 @@ struct GuestRequest final {
+ #else
+     std::string rootfsPath;
+     std::string overlayPath;
+-    bool derivativeRootfs {};
++    RootfsKind rootfsKind {RootfsKind::erofs};
+     /* The image boot's request, which replaces the rootfs, the overlay and the
+      * run's initrd: the guest then has the image, the data disk and the seed
+      * as its disks and boots the image's own init. */
+@@ -2383,9 +2400,9 @@ private:
+         }
+ #else
+         if (!request_.image) {
+-            /* A sealed ext4 derivative is attached read-only; the per-run
+-             * /init mounts either kind of image beneath the overlay. */
+-            if (request_.derivativeRootfs)
++            /* A sealed ext4 or Btrfs derivative is attached read-only; the
++             * per-run /init mounts any kind of image beneath the overlay. */
++            if (request_.rootfsKind != RootfsKind::erofs)
+                 arguments.emplace_back("ubd0cr=" + request_.rootfsPath);
+             arguments.emplace_back("systemd.unit=" + request_.systemdUnit);
+             arguments.emplace_back("plymouth.enable=0");
+@@ -2927,7 +2944,7 @@ int runtimeRun(
+         } else {
+             const char* const rootfs = boot->rootfs_path;
+             const char* const overlayPath = boot->overlay_path;
+-            if (!usableFile(rootfs) || !immutableExt4Rootfs(rootfs) ||
++            if (!usableFile(rootfs) || !immutableDerivativeRootfs(rootfs) ||
+                 !usableFile(overlayPath)) {
+                 std::fputs("Kernarium: invalid rootfs or overlay path\n", stderr);
+                 return -UML_EMULATOR_INVALID_ARGUMENT;
+@@ -2946,7 +2963,7 @@ int runtimeRun(
+             }
+             request.rootfsPath = rootfs;
+             request.overlayPath = overlayPath;
+-            request.derivativeRootfs = ext4Rootfs(rootfs);
++            request.rootfsKind = rootfsKind(rootfs);
+         }
+ #endif
+         /* A stop asked for before this run is not carried into it, and the
+@@ -3105,7 +3122,7 @@ int runtimeRun(
+                             ? "graphical.target"
+                             : automation->systemdUnit().c_str());
+                 initrd.emplace(
+-                    request.derivativeRootfs,
++                    request.rootfsKind,
+                     automation ? automation->payload()
+                                : std::span<const std::byte> {});
+                 request.automation = automation.get();
+@@ -3117,7 +3134,7 @@ int runtimeRun(
+ #else
+             if (!request.image) {
+                 initrd.emplace(
+-                    request.derivativeRootfs, std::span<const std::byte> {});
++                    request.rootfsKind, std::span<const std::byte> {});
+                 request.systemdUnit = "graphical.target";
+             }
+ #endif
+diff --git a/tools/rootfs/boot-ramdisk/README.md b/tools/rootfs/boot-ramdisk/README.md
+
+--- a/tools/rootfs/boot-ramdisk/README.md
++++ b/tools/rootfs/boot-ramdisk/README.md
+@@ -27,7 +27,11 @@ and `switch_root`s into the entry as PID 1 (`UML_BOOT_SWITCH_ROOT:<entry>` or
+ `UML_BOOT_ERROR:<reason>`). It owns the `/boot.env` keys and defaults (unknown
+ keys fail). Root overlay modes: `tmpfs` (throwaway overlay, Kernarium's
+ default), `ext4` (formatted afresh on the named device, erasing prior contents),
+-and `none` (read-write root directly, as in [`../starter/boot.env`](../starter/boot.env)).
++`btrfs` (the same, formatted by the image's own `mkfs.btrfs` and mounted with
++`compress=$UML_BOOT_BTRFS_COMPRESS`, default `zstd:3`), and `none` (read-write
++root directly, as in [`../starter/boot.env`](../starter/boot.env)). The root
++type `btrfs` is accepted like `erofs` and `ext4`; a read-write Btrfs root is
++mounted with the same compression.
+ 
+ A payload replaces an image file at the same path and must not traverse an image
+ symlink (for merged `/usr`, target `/usr/lib/...`, not `/lib/...`).
+diff --git a/tools/rootfs/boot-ramdisk/init b/tools/rootfs/boot-ramdisk/init
+
+--- a/tools/rootfs/boot-ramdisk/init
++++ b/tools/rootfs/boot-ramdisk/init
+@@ -22,6 +22,8 @@ upper=tmpfs
+ upper_device=
+ grow=0
+ entry=/sbin/init
++# Compression of new writes on a Btrfs root or upper layer.
++btrfs_compress=zstd:3
+ 
+ read_parameters() {
+ 	[ -f /boot.env ] || return 0
+@@ -38,16 +40,17 @@ read_parameters() {
+ 		UML_BOOT_UPPER) upper=$value ;;
+ 		UML_BOOT_UPPER_DEVICE) upper_device=$value ;;
+ 		UML_BOOT_GROW) grow=$value ;;
++		UML_BOOT_BTRFS_COMPRESS) btrfs_compress=$value ;;
+ 		UML_BOOT_ENTRY) entry=$value ;;
+ 		*) fail "unknown /boot.env parameter: ${line%%=*}" ;;
+ 		esac
+ 	done </boot.env
+-	case "$root_type" in erofs | ext4) ;; *) fail "unsupported root type: $root_type" ;; esac
+-	case "$upper" in tmpfs | ext4 | none) ;; *) fail "unsupported upper layer: $upper" ;; esac
++	case "$root_type" in erofs | ext4 | btrfs) ;; *) fail "unsupported root type: $root_type" ;; esac
++	case "$upper" in tmpfs | ext4 | btrfs | none) ;; *) fail "unsupported upper layer: $upper" ;; esac
+ 	case "$upper:$upper_device" in
+-	ext4:/dev/* | tmpfs: | none:) ;;
+-	ext4:*) fail "UML_BOOT_UPPER=ext4 needs UML_BOOT_UPPER_DEVICE=/dev/..." ;;
+-	*) fail "UML_BOOT_UPPER_DEVICE needs UML_BOOT_UPPER=ext4" ;;
++	ext4:/dev/* | btrfs:/dev/* | tmpfs: | none:) ;;
++	ext4:* | btrfs:*) fail "UML_BOOT_UPPER=$upper needs UML_BOOT_UPPER_DEVICE=/dev/..." ;;
++	*) fail "UML_BOOT_UPPER_DEVICE needs UML_BOOT_UPPER=ext4 or btrfs" ;;
+ 	esac
+ 	case "$grow" in 0 | 1) ;; *) fail "UML_BOOT_GROW must be 0 or 1" ;; esac
+ 	case "$entry" in /*) ;; *) fail "UML_BOOT_ENTRY must be absolute: $entry" ;; esac
+@@ -173,15 +176,20 @@ grow_ext4() {
+ # disk, as the starter images and one-image machines use it.
+ mount_direct_root() {
+ 	[ "$grow" = 0 ] || grow_ext4 "$root"
+-	mount -t "$root_type" -o rw,noatime "$root" /newroot ||
++	options=rw,noatime
++	# New writes to a Btrfs root are compressed by default.
++	[ "$root_type" != btrfs ] || options=$options,compress=$btrfs_compress
++	mount -t "$root_type" -o "$options" "$root" /newroot ||
+ 		fail "cannot mount $root"
+ }
+ 
+ # The image read-only beneath a writable layer that ends with the run. Both
+ # layers stay visible in the new root, at /.uml-lower and /.uml-state, so a
+ # guest can check what it runs on and keep bulky state beside the overlay.
+-# The layer is a tmpfs, or an ext4 filesystem formatted afresh on a block
+-# device. Docker's overlay2 and containerd's overlay snapshotter refuse an
++# The layer is a tmpfs, or an ext4 or Btrfs filesystem formatted afresh on a
++# block device. The base archive has no mkfs.btrfs, so a Btrfs layer is
++# formatted by the one in the image itself, run chrooted in the read-only
++# lower layer; the image must ship /usr/bin/mkfs.btrfs. Docker's overlay2 and containerd's overlay snapshotter refuse an
+ # overlayfs backing, so on ext4 their state directories are bound from the
+ # same filesystem beside the overlay rather than kept in its upper layer.
+ mount_overlay_root() {
+@@ -200,13 +208,27 @@ mount_overlay_root() {
+ 		mount -t ext4 -o noatime,nosuid,nodev "$upper_device" /state ||
+ 			fail "cannot mount $upper_device"
+ 		;;
++	btrfs)
++		wait_for_device "$upper_device"
++		[ -d /lower/dev ] && [ -d /lower/proc ] ||
++			fail "the image needs /dev and /proc to format a Btrfs layer"
++		mount -o bind /dev /lower/dev && mount -o bind /proc /lower/proc ||
++			fail "cannot prepare the image to format $upper_device"
++		chroot /lower /usr/bin/mkfs.btrfs -q -f "$upper_device" ||
++			fail "cannot format $upper_device as Btrfs"
++		umount /lower/proc && umount /lower/dev ||
++			fail "cannot release the image after formatting $upper_device"
++		mount -t btrfs \
++			-o "noatime,nosuid,nodev,compress=$btrfs_compress" \
++			"$upper_device" /state || fail "cannot mount $upper_device"
++		;;
+ 	esac
+ 	mkdir -p /state/upper /state/work ||
+ 		fail "cannot create the writable layer"
+ 	mount -t overlay \
+ 		-o lowerdir=/lower,upperdir=/state/upper,workdir=/state/work \
+ 		overlay /newroot || fail "cannot mount the overlay"
+-	[ "$upper" = ext4 ] || return 0
++	case "$upper" in ext4 | btrfs) ;; *) return 0 ;; esac
+ 	for name in docker containerd; do
+ 		mkdir -m 0711 "/state/$name" &&
+ 			mkdir -p "/newroot/var/lib/$name" &&

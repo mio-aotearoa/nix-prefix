@@ -1,0 +1,340 @@
+diff --git a/app/LinuxRunner/HomeComponents.swift b/app/LinuxRunner/HomeComponents.swift
+
+--- a/app/LinuxRunner/HomeComponents.swift
++++ b/app/LinuxRunner/HomeComponents.swift
+@@ -273,6 +273,7 @@ struct CatalogDistribution: Identifiable {
+         .init(id: "kali", name: "Kali Linux", summary: "Security tools", detail: "Kali's Xfce desktop and tool sets", experimental: false),
+         .init(id: "alpine", name: "Alpine 3.24", summary: "Small and fast", detail: "Mainly for the terminal", experimental: false),
+         .init(id: "steamos", name: "SteamOS ARM64", summary: "Valve SteamFrame image", detail: "Downloads Valve's ARM64 recovery image; not official SteamOS support, no Steam games", experimental: true),
++        .init(id: "sixos", name: "sixos guest", summary: "Compressed Btrfs image", detail: "Imports a zstd-compressed Btrfs image built with nixos-as-an-app; terminal only", experimental: true),
+     ]
+ }
+ 
+@@ -293,7 +294,7 @@ struct DistroBadge: View {
+         case "pop": return "pop"
+         case "zorin": return "zorin"
+         case "void": return "void"
+-        case "nixos": return "nixos"
++        case "nixos", "sixos": return "nixos"
+         case "manjaro": return "manjaro"
+         case "opensuse", "opensuse-tumbleweed": return "opensuse"
+         case "gentoo": return "gentoo"
+diff --git a/app/LinuxRunner/RuntimeBridge.h b/app/LinuxRunner/RuntimeBridge.h
+
+--- a/app/LinuxRunner/RuntimeBridge.h
++++ b/app/LinuxRunner/RuntimeBridge.h
+@@ -55,6 +55,7 @@ void LRSetDatalessMaterialization(void);
+ + (int)prepareExchange:(NSString *)root;
+ + (BOOL)assembleDebianPackages:(NSArray<NSString *> *)packages toArchive:(NSURL *)archive progress:(void (^)(double))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
+ + (BOOL)installSteamOSFromImage:(NSURL *)image imageSHA256:(NSString *)imageSHA256 packages:(NSArray<NSURL *> *)packages packageSHA256:(NSArray<NSString *> *)packageSHA256 work:(NSURL *)work root:(NSString *)root metadata:(NSDictionary<NSString *, NSString *> *)metadata progress:(void (^)(double, NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
+++ (BOOL)installBtrfsImage:(NSURL *)image root:(NSString *)root metadata:(NSDictionary<NSString *, NSString *> *)metadata progress:(void (^)(double, NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
+ + (BOOL)importVerifiedEnvironment:(NSURL *)archive root:(NSString *)root sha256:(NSString *)sha256 progress:(void (^)(double, NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error;
+ // Arch Linux ARM installer: repository database text (see lr_arch_read_database),
+ // assembly of authenticated packages, and import with explicit metadata.
+diff --git a/app/LinuxRunner/RuntimeBridge.m b/app/LinuxRunner/RuntimeBridge.m
+
+--- a/app/LinuxRunner/RuntimeBridge.m
++++ b/app/LinuxRunner/RuntimeBridge.m
+@@ -1144,6 +1144,48 @@ static NSError *LRSteamOSError(int code, const char *message) {
+     [reporter updateProgress:1 message:@"SteamOS installed"];
+     return YES;
+ }
++// Installs a root from a Btrfs filesystem image the user chose (a single
++// device with zstd, zlib or uncompressed extents, such as the images built by
++// nixos-as-an-app): the image is read directly, never mounted or executed, and
++// streamed into a new fakefs root. New fakefs roots are not Btrfs, so the
++// compression lives in the image that is imported, not in the installed root.
+++ (BOOL)installBtrfsImage:(NSURL *)image root:(NSString *)root metadata:(NSDictionary<NSString *, NSString *> *)metadata progress:(void (^)(double, NSString *))progress cancel:(BOOL (^)(void))cancel error:(NSError **)error {
++    if (environmentDeletionActive) { if (error) *error = lrError(EBUSY, @"Wait for distribution deletion to finish."); return NO; }
++    LRInstallProgress *reporter = [LRInstallProgress new]; reporter.progress = progress; reporter.cancel = cancel;
++    int pipeFDs[2];
++    if (pipe(pipeFDs) < 0) { if (error) *error = lrError(errno, @"Could not start the image import."); return NO; }
++    // A failed import closes its end early: report EPIPE instead of SIGPIPE.
++    fcntl(pipeFDs[1], F_SETNOSIGPIPE, 1);
++    fcntl(pipeFDs[0], F_SETFD, FD_CLOEXEC); fcntl(pipeFDs[1], F_SETFD, FD_CLOEXEC);
++    __block int producerResult = 0, producerErrno = 0;
++    char *producerMessage = calloc(1, 512);
++    dispatch_group_t group = dispatch_group_create();
++    struct LRSteamOSStage *streamStage = calloc(1, sizeof(*streamStage));
++    *streamStage = (struct LRSteamOSStage){reporter, 0, .98, @"Reading the Btrfs image"};
++    int writeFD = pipeFDs[1];
++    NSString *imagePath = image.path;
++    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++        producerResult = lr_steamos_btrfs_export(imagePath.fileSystemRepresentation, writeFD, LRSteamOSStageProgress, streamStage, producerMessage, 512);
++        producerErrno = errno;
++        close(writeFD);
++    });
++    NSError *importError = nil;
++    BOOL imported = [Roots.instance importRootFromStream:pipeFDs[0] name:root metadata:metadata error:&importError progressReporter:reporter];
++    close(pipeFDs[0]); // unblocks the producer if the import stopped early
++    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
++    free(streamStage);
++    if (producerResult) {
++        // The image reader's error explains a truncated stream better than the importer's.
++        if (imported) [Roots.instance destroyRootNamed:root error:nil];
++        if (error) *error = reporter.shouldCancel ? LRSteamOSError(ECANCELED, "") : LRSteamOSError(producerErrno == ECANCELED ? ECANCELED : EIO, producerMessage);
++        free(producerMessage);
++        return NO;
++    }
++    free(producerMessage);
++    if (!imported) { if (error) *error = importError; return NO; }
++    [reporter updateProgress:1 message:@"Guest image installed"];
++    return YES;
++}
+ + (void)createEnvironment:(NSString *)root completion:(void (^)(NSError *))completion {
+     if (environmentDeletionActive || !validRoot(root) || [Roots.instance.roots containsObject:root]) {
+         completion(lrError(EINVAL, @"Invalid or duplicate environment identifier.")); return;
+diff --git a/app/LinuxRunner/SetupWizard.swift b/app/LinuxRunner/SetupWizard.swift
+
+--- a/app/LinuxRunner/SetupWizard.swift
++++ b/app/LinuxRunner/SetupWizard.swift
+@@ -29,6 +29,8 @@ struct SetupWizardView: View {
+     private var imageInstaller: ImageDistroInstaller? { ["nixos": nixosInstaller, "manjaro": manjaroInstaller, "opensuse": opensuseInstaller, "gentoo": gentooInstaller][distribution] }
+     @StateObject private var steamos = SteamOSInstaller()
+     @State private var steamOSImporter = false
++    @StateObject private var sixos = SixosInstaller()
++    @State private var sixosImporter = false
+     @State private var username = ""
+     @State private var password = ""
+     @State private var confirmation = ""
+@@ -44,11 +46,11 @@ struct SetupWizardView: View {
+         NavigationView {
+             Form { content }
+                 .navigationTitle(title)
+-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(step == .done ? "Close" : "Later") { dismiss() }.disabled(working != nil || debian.running || arch.running || fedora.running || kali.running || ubuntu.running || steamos.running || manager.busy) } }
++                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(step == .done ? "Close" : "Later") { dismiss() }.disabled(working != nil || debian.running || arch.running || fedora.running || kali.running || ubuntu.running || steamos.running || sixos.running || manager.busy) } }
+         }
+         .navigationViewStyle(.stack)
+         .overlay(alignment: .bottom) { InstallProgressCard() }
+-        .interactiveDismissDisabled(working != nil || debian.running || arch.running || fedora.running || kali.running || ubuntu.running || steamos.running || manager.busy)
++        .interactiveDismissDisabled(working != nil || debian.running || arch.running || fedora.running || kali.running || ubuntu.running || steamos.running || sixos.running || manager.busy)
+         .onAppear(perform: resume)
+         .fileImporter(isPresented: $steamOSImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+             switch result {
+@@ -74,7 +76,7 @@ struct SetupWizardView: View {
+             Section { Button("Continue") { stepRaw = SetupStep.distribution.rawValue } }
+         case .distribution:
+             Section(footer: Text("Debian is recommended. Arch Linux ARM is a rolling release with pacman and experimental X11/Wayland desktops. Fedora offers experimental DNF userspace with a lightweight X11 desktop. Ubuntu Base uses APT; Pop!_OS and Zorin OS build on it, and Void Linux is an independent, very light rolling release. Kali Linux is the official Kali userspace with its Xfce desktop and optional standard tools; kernel-level features such as monitor-mode Wi-Fi, raw packet capture and kernel modules are not available on iOS. Alpine is small and mainly for the terminal. SteamOS ARM64 is experimental: it is installed from Valve's SteamFrame recovery image (not official SteamOS support; Steam games are not supported). Desktop compatibility varies.")) {
+-                Picker("Distribution", selection: $distribution) { Text("Debian GNU/Linux 13 (ARM64) — recommended").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.version) (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos") }.pickerStyle(.inline).labelsHidden()
++                Picker("Distribution", selection: $distribution) { Text("Debian GNU/Linux 13 (ARM64) — recommended").tag("debian"); Text("Arch Linux ARM (ARM64)").tag("arch"); Text("Fedora Linux 44 (ARM64)").tag("fedora"); Text("Ubuntu \(UbuntuImage.version) (ARM64)").tag("ubuntu"); Text("Pop!_OS 24.04 (ARM64)").tag("pop"); Text("Zorin OS 18 (ARM64)").tag("zorin"); Text("Void Linux (ARM64)").tag("void"); Text("NixOS \(ImageDistribution.nixos.version) (ARM64) — experimental").tag("nixos"); Text("Manjaro ARM (ARM64) — experimental").tag("manjaro"); Text("openSUSE Tumbleweed (ARM64) — experimental").tag("opensuse"); Text("Gentoo (ARM64) — experimental").tag("gentoo"); Text("Kali Linux \(KaliImage.version) (ARM64)").tag("kali"); Text("Alpine Linux 3.24 (ARM64)").tag("alpine"); Text("SteamOS ARM64 — experimental").tag("steamos"); Text("sixos guest (Btrfs image) — experimental").tag("sixos") }.pickerStyle(.inline).labelsHidden()
+             }
+             let installed = manager.environments.filter { ($0.distributionID ?? "alpine") == distribution }
+             if !installed.isEmpty {
+@@ -173,6 +175,23 @@ struct SetupWizardView: View {
+                 if let failure = steamos.failure { Text(failure).foregroundStyle(.red) }
+                 if steamManifest == nil { Text("This build has no supported SteamOS manifest.").foregroundStyle(.secondary) }
+             } footer: { Text("Downloads Valve's SteamFrame recovery image from Valve's server, checks its published SHA-256, and installs its ARM64 system with a terminal and the Plasma X11 desktop. Two display packages (x11vnc, libvncserver) come from Arch Linux ARM with pinned checksums. The download is removed after installation. Keep LinuxRunner open while it installs.") }
++        } else if distribution == "sixos" {
++            Section {
++                Text(sixos.message)
++                if sixos.running {
++                    ProgressView(value: sixos.fraction)
++                    Button("Cancel Installation", role: .destructive) { sixos.cancel() }
++                } else {
++                    Button(sixos.failure == nil ? "Choose Btrfs Image…" : "Try Again") { sixosImporter = true }.disabled(free < Int64(2) << 30)
++                }
++                if let failure = sixos.failure { Text(failure).foregroundStyle(.red) }
++            } footer: { Text("Imports a guest built by the nixos-as-an-app flake: a zstd-compressed Btrfs image, read directly by LinuxRunner's own Btrfs reader and unpacked into a new environment. It is never mounted or executed. Terminal only, without a Linux kernel or systemd.") }
++            .fileImporter(isPresented: $sixosImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
++                switch result {
++                case .success(let urls): if let source = urls.first { installSixos(from: source) }
++                case .failure(let error): problem = error.localizedDescription
++                }
++            }
+         } else if distribution == "alpine" {
+             Section { if manager.busy { ProgressView("Unpacking Alpine Linux…") } else { Button("Install Alpine") { startInstall() } }
+                 if let error = manager.error { Text(error).foregroundStyle(.red) } }
+@@ -299,7 +318,7 @@ struct SetupWizardView: View {
+     }
+ 
+     private func startInstall() {
+-        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !manager.busy else { return }
++        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !sixos.running, !manager.busy else { return }
+         problem = nil
+         let known = Set(manager.environments.map(\.rootfsName))
+         let finish: (String) -> Void = { root in
+@@ -331,7 +350,7 @@ struct SetupWizardView: View {
+     }
+ 
+     private func installSteamOSFromValve() {
+-        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !manager.busy else { return }
++        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !sixos.running, !manager.busy else { return }
+         problem = nil
+         steamos.installFromValve { environment in
+             manager.acceptInstalled(environment)
+@@ -341,8 +360,19 @@ struct SetupWizardView: View {
+         }
+     }
+ 
++    private func installSixos(from source: URL) {
++        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !sixos.running, !manager.busy else { return }
++        problem = nil
++        sixos.install(source: source) { environment in
++            manager.acceptInstalled(environment)
++            setupRoot = environment.rootfsName
++            LRRuntimeBridge.setNextRootName(environment.rootfsName)
++            stepRaw = SetupStep.relaunch.rawValue
++        }
++    }
++
+     private func installSteamOS(from source: URL) {
+-        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !manager.busy else { return }
++        guard !debian.running, !arch.running, !fedora.running, !kali.running, !ubuntu.running, !steamos.running, !sixos.running, !manager.busy else { return }
+         problem = nil
+         steamos.install(source: source) { environment in
+             manager.acceptInstalled(environment)
+diff --git a/app/LinuxRunner/SixosInstaller.swift b/app/LinuxRunner/SixosInstaller.swift
+new file mode 100644
+
+--- /dev/null
++++ b/app/LinuxRunner/SixosInstaller.swift
+@@ -0,0 +1,113 @@
++import Foundation
++import SwiftUI
++
++// Imports a guest built by the nixos-as-an-app flake: a Btrfs image (one
++// device, zstd-compressed extents) chosen from Files. LinuxRunner has no
++// kernel, so the image is read directly by its own Btrfs reader and unpacked
++// into a new environment; it is never mounted or executed.
++
++enum SixosInstallError: LocalizedError {
++    case failure(String)
++    var errorDescription: String? { switch self { case .failure(let message): return message } }
++}
++
++private final class SixosInstallControl: @unchecked Sendable {
++    private let lock = NSLock()
++    private var cancelled = false
++    private var lastReport = 0.0
++    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
++    func isCancelled() -> Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
++    func reportProgress() -> Bool {
++        lock.lock(); defer { lock.unlock() }
++        let now = ProcessInfo.processInfo.systemUptime
++        guard now - lastReport >= 0.2 else { return false }
++        lastReport = now
++        return true
++    }
++}
++
++@MainActor final class SixosInstaller: ObservableObject {
++    @Published var running = false {
++        didSet { if running != oldValue { running ? LRRuntimeBridge.beginAwake("sixos-install") : LRRuntimeBridge.endAwake("sixos-install") } }
++    }
++    @Published var message = "Imports a sixos guest from a Btrfs image built with nixos-as-an-app."
++    @Published var fraction = 0.0
++    @Published var failure: String?
++    private var operation: Task<Void, Never>?
++    private var control = SixosInstallControl()
++    private var operationID: UUID?
++    private var longTask: String?
++
++    func cancel() { control.cancel(); operation?.cancel() }
++
++    private func taskProgress() {
++        if longTask == nil, running { longTask = LongTaskCenter.shared.begin(title: "Installing sixos guest", detail: message, userStarted: true) }
++        if let longTask { LongTaskCenter.shared.update(longTask, detail: message, fraction: fraction) }
++    }
++    private func taskEnd(_ success: Bool, _ text: String) {
++        if let longTask { LongTaskCenter.shared.end(longTask, success: success, message: text) }
++        longTask = nil
++    }
++
++    // Free space needed while installing: the image is read from where it is,
++    // so this is the unpacked root plus headroom. A zstd Btrfs image holds
++    // roughly a third of what it unpacks to.
++    static func requiredFreeBytes(allocatedImageBytes: Int64) -> Int64 {
++        max(Int64(2) << 30, allocatedImageBytes * 4 + (Int64(1) << 30))
++    }
++
++    func install(source: URL, completion: @escaping (LinuxEnvironment) -> Void) {
++        guard !running else { return }
++        running = true; failure = nil; fraction = 0
++        control = SixosInstallControl()
++        let token = control, identifier = UUID()
++        operationID = identifier
++        UserDefaults.standard.set(true, forKey: "InstallerActive")
++        operation = Task {
++            defer { operationID = nil; running = false; UserDefaults.standard.set(false, forKey: "InstallerActive") }
++            let scoped = source.startAccessingSecurityScopedResource()
++            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
++            do {
++                let attributes = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .totalFileAllocatedSizeKey])
++                guard attributes.isRegularFile == true, attributes.isSymbolicLink != true, (attributes.fileSize ?? 0) > 0 else {
++                    throw SixosInstallError.failure("Choose the Btrfs image (for example six-guest-btrfs.img) built by nixos-as-an-app.")
++                }
++                let required = Self.requiredFreeBytes(allocatedImageBytes: Int64(attributes.totalFileAllocatedSize ?? attributes.fileSize ?? 0))
++                let available = try LRRuntimeBridge.managedStorageURL().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
++                guard available >= required else {
++                    throw SixosInstallError.failure("Installing the guest needs " + ByteCountFormatter.string(fromByteCount: required, countStyle: .file) + " of free space.")
++                }
++                let root = UUID().uuidString.lowercased()
++                let metadata = ["distributionID": "sixos", "distribution": "sixos guest", "version": "1",
++                                "packageManager": "nix", "defaultShell": "/bin/bash"]
++                message = "Reading the Btrfs image"
++                taskProgress()
++                try await Task.detached(priority: .utility) {
++                    try LRRuntimeBridge.installBtrfsImage(source, root: root, metadata: metadata,
++                        progress: { value, text in
++                            guard token.reportProgress() || value >= 1 else { return }
++                            Task { @MainActor in
++                                guard self.operationID == identifier, self.running else { return }
++                                self.fraction = value
++                                self.message = text
++                                self.taskProgress()
++                            }
++                        }, cancel: { token.isCancelled() })
++                }.value
++                var environment = LinuxEnvironment(name: "sixos guest · Experimental", rootfsName: root)
++                environment.distribution = "sixos guest"; environment.distributionID = "sixos"
++                environment.packageManager = "nix"; environment.rootfsVersion = "1"
++                environment.defaultShell = "/bin/bash"; environment.installationState = "Imported from a Btrfs image"
++                environment.desktopAvailability = "Terminal only"
++                completion(environment)
++                fraction = 1; message = "Guest installed. Restart LinuxRunner to configure your account."
++                taskEnd(true, message)
++                LRRuntimeBridge.logCategory("INSTALL", event: "sixos guest imported from a Btrfs image")
++            } catch {
++                failure = token.isCancelled() ? "Installation cancelled. Your selected image and existing environments were kept." : error.localizedDescription
++                LRRuntimeBridge.logCategory("INSTALL", event: failure ?? "sixos guest installation failed")
++                taskEnd(false, failure ?? "sixos guest installation failed")
++            }
++        }
++    }
++}
+diff --git a/iSH.xcodeproj/project.pbxproj b/iSH.xcodeproj/project.pbxproj
+
+--- a/iSH.xcodeproj/project.pbxproj
++++ b/iSH.xcodeproj/project.pbxproj
+@@ -40,6 +40,7 @@
+ 		1C1100000000000000000B04 /* DistroLogos.bundle */ = {isa = PBXBuildFile; fileRef = 1C1200000000000000000B04; };
+ 		1C1100000000000000000B05 /* DesktopLogos.bundle */ = {isa = PBXBuildFile; fileRef = 1C1200000000000000000B05; };
+ 		1C1100000000000000000B02 /* SteamOSInstaller.swift */ = {isa = PBXBuildFile; fileRef = 1C1200000000000000000B02; };
++		1C1100000000000000000F51 /* SixosInstaller.swift */ = {isa = PBXBuildFile; fileRef = 1C1200000000000000000F51; };
+ 		1C1100000000000000000B01 /* SteamOSManifest.swift */ = {isa = PBXBuildFile; fileRef = 1C1200000000000000000B01; };
+ 		1C1100000000000000000002 /* DebianBootstrap.c */ = {isa = PBXBuildFile; fileRef = 1C1200000000000000000002; };
+ 		AABBCCDD1122334455667701 /* netlink.c in Sources */ = {isa = PBXBuildFile; fileRef = AABBCCDD1122334455667702 /* netlink.c */; };
+@@ -592,6 +593,7 @@
+ 		1C1200000000000000000B04 /* DistroLogos.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = app/LinuxRunner/DistroLogos.bundle; sourceTree = SOURCE_ROOT; };
+ 		1C1200000000000000000B05 /* DesktopLogos.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = app/LinuxRunner/DesktopLogos.bundle; sourceTree = SOURCE_ROOT; };
+ 		1C1200000000000000000B02 /* SteamOSInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LinuxRunner/SteamOSInstaller.swift; sourceTree = SOURCE_ROOT; };
++		1C1200000000000000000F51 /* SixosInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LinuxRunner/SixosInstaller.swift; sourceTree = SOURCE_ROOT; };
+ 		1C1200000000000000000B01 /* SteamOSManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LinuxRunner/SteamOSManifest.swift; sourceTree = SOURCE_ROOT; };
+ 		1C1200000000000000000002 /* DebianBootstrap.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = app/LinuxRunner/DebianBootstrap.c; sourceTree = SOURCE_ROOT; };
+ 		AABBCCDD1122334455667702 /* netlink.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = netlink.c; sourceTree = "<group>"; };
+@@ -1273,6 +1275,7 @@
+ 				1C1200000000000000000B04 /* DistroLogos.bundle */,
+ 				1C1200000000000000000B05 /* DesktopLogos.bundle */,
+ 				1C1200000000000000000B02 /* SteamOSInstaller.swift */,
++				1C1200000000000000000F51 /* SixosInstaller.swift */,
+ 				1C1200000000000000000B01 /* SteamOSManifest.swift */,
+ 				1C1200000000000000000002 /* DebianBootstrap.c */,
+ 				1C1200000000000000000C02 /* lr_zstd_decompress.c */,
+@@ -2670,6 +2673,7 @@
+ 				1C1100000000000000000F77 /* ModesView.swift */,
+ 				1C1100000000000000000F03 /* AppStoreView.swift */,
+ 				1C1100000000000000000B02 /* SteamOSInstaller.swift */,
++				1C1100000000000000000F51 /* SixosInstaller.swift */,
+ 				1C1100000000000000000B01 /* SteamOSManifest.swift */,
+ 				1C1100000000000000000002 /* DebianBootstrap.c */,
+ 				AA000020AF96D90D00FFB7A4 /* main.m in Sources */,

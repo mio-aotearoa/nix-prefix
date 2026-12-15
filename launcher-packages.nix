@@ -1,0 +1,224 @@
+{
+  pkgs,
+  inputs,
+  # Guests that mkTargets instantiated (only enabled platforms).
+  guests,
+  enablePlatforms ? [
+    "default"
+    "android"
+    "switch2"
+    "ios"
+    "windows"
+    "linux"
+  ],
+}:
+let
+  inherit (pkgs) lib;
+  want = p: builtins.elem p enablePlatforms;
+  packagesFor = guest: import ./guest-packages.nix { inherit pkgs guest; };
+  switch2Packages = lib.optionalAttrs (guests ? switch2) (packagesFor guests.switch2);
+  iosPackages = lib.optionalAttrs (guests ? ios) (packagesFor guests.ios);
+  androidPackages = lib.optionalAttrs (guests ? android) (packagesFor guests.android);
+  windowsAmd64Packages = lib.optionalAttrs (guests ? windows-amd64) (
+    packagesFor guests.windows-amd64
+  );
+  windowsArm64Packages = lib.optionalAttrs (guests ? windows-arm64) (
+    packagesFor guests.windows-arm64
+  );
+  sources = import ./sources.nix {
+    inherit pkgs;
+    inherit (inputs)
+      nx2linux
+      termux-app
+      termux-api
+      termux-gui
+      termux-x11
+      gvx
+      linuxrunner
+      kernarium
+      ;
+  };
+
+  # ---- gVisor Everywhere (Android, Windows) ----
+  gvxVendorHash = "sha256-zucuslBOGIwKKTqIi8Y1Y4cfT+D9LbmlCoR85Wr1reg=";
+  rungvxFor =
+    args:
+    import ./gvx-rungvx.nix (
+      {
+        inherit pkgs;
+        src = sources.gvx;
+        vendorHash = gvxVendorHash;
+      }
+      // args
+    );
+
+  # ---- Android ----
+  rungvx = rungvxFor {
+    goos = "android";
+    goarch = "arm64";
+    exe = "librungvx.so";
+  };
+
+  # ---- Windows ----
+  rungvxWindows = {
+    amd64 = rungvxFor {
+      goos = "windows";
+      goarch = "amd64";
+      exe = "rungvx.exe";
+    };
+    arm64 = rungvxFor {
+      goos = "windows";
+      goarch = "arm64";
+      exe = "rungvx.exe";
+    };
+  };
+  # zstd layers keep the download small. The x86-64 guest comes from
+  # nixpkgs' x86-64 binaries, the arm64 one from its aarch64 binaries.
+  guestOci = lib.optionalAttrs (want "windows") {
+    amd64 = import ./guest-oci.nix {
+      inherit pkgs;
+      tree = windowsAmd64Packages.root-tree;
+      architecture = "amd64";
+      compressor = "zstd";
+    };
+    arm64 = import ./guest-oci.nix {
+      inherit pkgs;
+      tree = windowsArm64Packages.root-tree;
+      architecture = "arm64";
+      compressor = "zstd";
+    };
+  };
+  windows = lib.optionalAttrs (want "windows") (
+    lib.mapAttrs' (
+      arch: exe:
+      lib.nameValuePair "windows-${arch}" (
+        import ./windows-bundle.nix {
+          inherit pkgs arch;
+          rungvx = exe;
+          guestArchive = guestOci.${arch};
+        }
+      )
+    ) rungvxWindows
+  );
+
+  # The Android SDK is unfree; building the APK means accepting its license
+  # (https://developer.android.com/studio/terms).
+  androidPkgs = import inputs.nixpkgs {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    config = {
+      allowUnfree = true;
+      android_sdk.accept_license = true;
+    };
+  };
+  # The Android guest has the bridge to the app's plugins; the same image
+  # layout as rootfs-oci.
+  guestOciAndroid = lib.optionalAttrs (want "android") (
+    import ./guest-oci.nix {
+      inherit pkgs;
+      tree = androidPackages.root-tree;
+    }
+  );
+  termuxApk = lib.optionalAttrs (want "android") (
+    import ./termux-apk.nix {
+      inherit pkgs androidPkgs rungvx;
+      source = sources.termux;
+      guestArchive = "${guestOciAndroid}";
+    }
+  );
+
+  # ---- Switch 2 ----
+  # devkitPro's SDK images are x86-64 only.
+  switch2 =
+    let
+      sdk = import ./switch2-sdk.nix { inherit pkgs; };
+      lkl = import ./lkl-nx2.nix {
+        inherit pkgs;
+        inherit (inputs) lkl;
+        nx2linux = sources.nx2linux;
+      };
+      nro = import ./nx2linux.nix {
+        inherit pkgs sdk lkl;
+        source = sources.nx2linux;
+      };
+      sdCard =
+        segments:
+        pkgs.runCommand "nx2linux-sd-card" { } ''
+          mkdir -p $out/switch/NX2Linux/disk
+          cp ${nro}/switch/NX2Linux/NX2Linux.nro $out/switch/NX2Linux/
+          for seg in ${segments}/root.*; do
+            ln -s "$seg" $out/switch/NX2Linux/disk/
+          done
+        '';
+    in
+    {
+      shared = {
+        switch2-sdk = sdk;
+        lkl-nx2linux = lkl;
+        nx2linux-nro = nro;
+      };
+      # Copy the contents to the root of the SD card (FAT32). The disk is the
+      # Btrfs image (zstd:3), in 1 GiB segments root.000 ...
+      perGuest = lib.optionalAttrs (want "switch2") {
+        switch2-sd-card = sdCard switch2Packages.rootfs-btrfs;
+        # The same with an ext4 disk, for comparison.
+        switch2-sd-card-ext4 = sdCard switch2Packages.rootfs-ext4;
+      };
+    };
+in
+{
+  # Same for every guest: tools, SDKs and patched upstream trees.
+  shared = {
+    # Patched upstream trees, handy for `nix build` + inspection and for
+    # regenerating patches.
+    nx2linux-source = sources.nx2linux;
+    termux-source = sources.termux;
+    termux-merged-source = sources.termux-merged;
+    gvx-source = sources.gvx;
+    linuxrunner-source = sources.linuxrunner;
+    kernarium-source = sources.kernarium;
+    rungvx-android = rungvx;
+    # For trying the guest in gvx on a Linux host (`rungvx load`, `rungvx run`).
+    rungvx-linux = rungvxFor {
+      goos = "linux";
+      goarch = if pkgs.stdenv.hostPlatform.isAarch64 then "arm64" else "amd64";
+    };
+    rungvx-windows-amd64 = rungvxWindows.amd64;
+    rungvx-windows-arm64 = rungvxWindows.arm64;
+  }
+  // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 switch2.shared;
+
+  # Built from the guest: one set per enabled platform.
+  perGuest =
+    lib.optionalAttrs (want "ios") {
+      # Every iOS backend (LinuxRunner, Kernarium) and the guest.
+      nix3a-ios = import ./ios-bundle.nix {
+        inherit pkgs;
+        inherit (sources) linuxrunner kernarium;
+        btrfsImage = iosPackages.rootfs-btrfs-image;
+        tar = iosPackages.rootfs-tar;
+      };
+      linuxrunner-btrfs-reader-test = import ./linuxrunner-reader-test.nix {
+        inherit pkgs;
+        source = sources.linuxrunner;
+        image = iosPackages.rootfs-btrfs-image;
+      };
+    }
+    // lib.optionalAttrs (want "switch2") {
+      lkl-btrfs-image-test = import ./lkl-btrfs-test.nix {
+        inherit pkgs;
+        inherit (inputs) lkl;
+        image = switch2Packages.rootfs-btrfs-image;
+      };
+    }
+    // windows
+    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "switch2") switch2.perGuest
+    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android") {
+      # gvx guest (full Linux userland in the app).
+      termux-apk = termuxApk;
+      # nix-rootless installer for aarch64: Nix in the app home without root,
+      # userns or proot. Needs the short application id (n.n3a) so store paths
+      # fit under /data/data/n.n3a/files/....
+      nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
+      nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
+    };
+}

@@ -1,0 +1,133 @@
+diff --git a/host/horizon/main.c b/host/horizon/main.c
+index 5b224ae..7c30053 100644
+--- a/host/horizon/main.c
++++ b/host/horizon/main.c
+@@ -372,7 +372,7 @@ int main(int argc, char **argv)
+ 	char mnt[64];
+ 	long r = nx2k_mount_root(id, mnt, sizeof(mnt));
+ 	if (r < 0) {
+-		say("  ext4 not mounted (%ld)", r);
++		say("  root disk not mounted (%ld)", r);
+ 		goto stop_kernel;
+ 	}
+ 	lkl_sys_chroot(mnt);
+@@ -472,8 +472,8 @@ shutdown:
+ 	lkl_sys_umount("/dev", 0);
+ 	lkl_sys_umount("/sys", 0);
+ 	lkl_sys_umount("/proc", 0);
+-	/* the root read-only: ext4 writes its journal out and marks itself
+-	 * clean, so the next mount needs no recovery */
++	/* the root read-only: the file system commits and marks itself clean
++	 * (ext4 writes its journal out; Btrfs commits its transaction) */
+ 	NX2_OP(SHUTDOWN, 30002, "remount / read-only");
+ 	long ro = lkl_sys_mount(NULL, "/", NULL, 32 | 1 /* MS_REMOUNT | MS_RDONLY */, NULL);
+ 	if (ro)
+diff --git a/kernel/mount.c b/kernel/mount.c
+index 0046299..44609d8 100644
+--- a/kernel/mount.c
++++ b/kernel/mount.c
+@@ -43,7 +43,7 @@ static void log_file(const char *path)
+ 	NX2_LOGI(BLK, 11031, "root disk: %s: %s", path, buf);
+ }
+ 
+-/* Opens a block node and reads the ext4 superblock's magic (offset 0x438). */
++/* Opens a block node and reads the superblock magics: ext4's at 0x438, Btrfs's at 0x10040. */
+ static void probe_node(const char *node)
+ {
+ 	long fd = lkl_sys_open(node, LKL_O_RDONLY, 0);
+@@ -52,10 +52,14 @@ static void probe_node(const char *node)
+ 		return;
+ 	}
+ 	unsigned char sb[2048];
++	char btrfs_magic[9] = "";
+ 	long n = lkl_sys_read((int)fd, (char *)sb, sizeof(sb));
++	if (lkl_sys_lseek((int)fd, 0x10040, 0 /* SEEK_SET */) == 0x10040 &&
++	    lkl_sys_read((int)fd, btrfs_magic, 8) != 8)
++		btrfs_magic[0] = 0;
+ 	lkl_sys_close((int)fd);
+-	NX2_LOGI(BLK, 11033, "root disk: read %s: %ld bytes, ext4 magic %02x%02x", node, n,
+-		 n >= 0x43a ? sb[0x439] : 0, n >= 0x43a ? sb[0x438] : 0);
++	NX2_LOGI(BLK, 11033, "root disk: read %s: %ld bytes, ext4 magic %02x%02x, btrfs magic \"%s\"", node, n,
++		 n >= 0x43a ? sb[0x439] : 0, n >= 0x43a ? sb[0x438] : 0, btrfs_magic);
+ }
+ 
+ static void diagnose(int disk_id, long first, long second)
+@@ -73,13 +77,27 @@ static void diagnose(int disk_id, long first, long second)
+ 	probe_node("/kdevtmpfs/vda");
+ }
+ 
++/* The root disk is Btrfs (the sixos image, zstd compressed) or, for disks made
++ * the old way, ext4. Writes to a Btrfs root are compressed with zstd. */
++static const struct { const char *type; const char *options; } root_fs[] = {
++	{ "btrfs", "compress=zstd:3" },
++	{ "ext4", NULL },
++};
++
+ long nx2k_mount_root(int disk_id, char *mnt, unsigned mnt_len)
+ {
+ 	/* NX2_ROOT_VIA_DEVTMPFS=1: the second way only (tests it in the sandbox) */
+-	long r = getenv("NX2_ROOT_VIA_DEVTMPFS") ? -LKL_ENXIO
+-					       : lkl_mount_dev((unsigned)disk_id, 0, "ext4", 0, NULL, mnt, mnt_len);
+-	if (r >= 0)
+-		return r;
++	long r = -LKL_ENXIO;
++	if (!getenv("NX2_ROOT_VIA_DEVTMPFS")) {
++		for (unsigned i = 0; i < sizeof(root_fs) / sizeof(root_fs[0]); i++) {
++			r = lkl_mount_dev((unsigned)disk_id, 0, root_fs[i].type, 0, root_fs[i].options, mnt, mnt_len);
++			if (r >= 0) {
++				NX2_LOGI(BLK, 11038, "root disk mounted as %s", root_fs[i].type);
++				return r;
++			}
++			NX2_LOGW(BLK, 11039, "root disk: not %s (%ld)", root_fs[i].type, r);
++		}
++	}
+ 	NX2_LOGW(BLK, 11035, "root disk: lkl_mount_dev %ld, trying the kernel's own node /dev/vda", r);
+ 	/* the kernel's own node for the disk, from devtmpfs */
+ 	long s = lkl_sys_mkdir("/kdevtmpfs", 0755);
+@@ -88,11 +106,13 @@ long nx2k_mount_root(int disk_id, char *mnt, unsigned mnt_len)
+ 	if (s >= 0 || s == -LKL_EBUSY) {
+ 		lkl_sys_mkdir("/mnt", 0700);
+ 		lkl_sys_mkdir("/mnt/vda", 0700);
+-		s = lkl_sys_mount("/kdevtmpfs/vda", "/mnt/vda", "ext4", 0, NULL);
+-		if (s >= 0) {
+-			snprintf(mnt, mnt_len, "/mnt/vda");
+-			NX2_LOGI(BLK, 11036, "root disk mounted from /dev/vda (devtmpfs)");
+-			return 0;
++		for (unsigned i = 0; i < sizeof(root_fs) / sizeof(root_fs[0]); i++) {
++			s = lkl_sys_mount("/kdevtmpfs/vda", "/mnt/vda", root_fs[i].type, 0, (void *)root_fs[i].options);
++			if (s >= 0) {
++				snprintf(mnt, mnt_len, "/mnt/vda");
++				NX2_LOGI(BLK, 11036, "root disk mounted from /dev/vda (devtmpfs) as %s", root_fs[i].type);
++				return 0;
++			}
+ 		}
+ 	}
+ 	diagnose(disk_id, r, s);
+diff --git a/kernel/nx2kernel.h b/kernel/nx2kernel.h
+index f8ea965..c216c2e 100644
+--- a/kernel/nx2kernel.h
++++ b/kernel/nx2kernel.h
+@@ -22,7 +22,7 @@ void nx2k_set_wall_offset(int64_t ns);
+  * kernel's boot), computed from the host counter without a system call. */
+ uint64_t nx2k_mono_ns(void);
+ void nx2k_stats(uint32_t *kernel_threads, uint32_t *peak);
+-/* Mounts the root disk (disk_id from nx2_blk_add) as ext4; mnt receives the
++/* Mounts the root disk (disk_id from nx2_blk_add) as Btrfs or ext4; mnt receives the
+  * mount point. Falls back to devtmpfs' /dev/vda and logs a diagnosis. */
+ long nx2k_mount_root(int disk_id, char *mnt, unsigned mnt_len);
+ /* NX2Linux's own guest files (kernel/overlay.c): written below root (the
+diff --git a/kernel/nx2linux.config b/kernel/nx2linux.config
+index 2fd024d..34b3605 100644
+--- a/kernel/nx2linux.config
++++ b/kernel/nx2linux.config
+@@ -32,7 +32,9 @@ CONFIG_FUSE_FS=y
+ CONFIG_EXT4_FS=y
+ CONFIG_JBD2=y
+ CONFIG_XFS_FS=n
+-CONFIG_BTRFS_FS=n
++# Btrfs (zstd and zlib compression, checksums) for the sixos root disk.
++CONFIG_BTRFS_FS=y
++CONFIG_BTRFS_FS_POSIX_ACL=y
+ CONFIG_BLK_DEV_NVME=n
+ CONFIG_PCI_MSI=n
+ CONFIG_KEYS=y
