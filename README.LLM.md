@@ -34,7 +34,7 @@ All upstream projects are pinned flake inputs (`flake = false`) changed only thr
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | `switch2` | `/nix/store` | reuse `cache.nixos.org` | Switch 2 | [NX2Linux](https://github.com/EreCore/NX2Linux) + [LKL](https://github.com/lkl/linux); **default disk is Btrfs zstd:3** | `nx2linux-nro`, `switch2-sd-card` (default), `switch2-sd-card-ext4` (optional); also feeds shared `rootfs-btrfs` / `rootfs-ext4` when enabled |
 | `android-gvx` | `/nix/store` (via gvx) | reuse `cache.nixos.org` | Android gvx app `n.n3a` | Termux fork + API/GUI/X11 + gvx | `termux-apk`, `rungvx-android` |
-| `android-rootless-termux` | `/nix/store` → `/data/data/com.termux/files/home/.nix-rootless/s/…` (or another short Termux prefix you pass the installer) | reuse `cache.nixos.org` | nix-rootless on Termux | [nix-rootless](https://tangled.org/superkenvery.tngl.sh/nix-rootless) path-patches store paths into `<prefix>/s/<id>-…` | `nix-rootless-installer`, `nix-rootless-bundle` |
+| `android-rootless-termux` | `/nix/store` → `/data/data/com.termux/files/n/s/…` | reuse `cache.nixos.org` | nix-rootless on Termux | [nix-rootless](https://tangled.org/superkenvery.tngl.sh/nix-rootless) rewrites into `<prefix>/s/<id>-…`; `<prefix>/s/<id>` must fit in 43 chars (`/nix/store/`+32-char hash). `…/home/.nix-rootless` is **too long** (46); use a short prefix such as `…/files/n` | `nix-rootless-installer`, `nix-rootless-bundle` |
 | `android-rootless-app` | `/nix/store` → `/data/data/n.n3a/files/n/s/…` | reuse `cache.nixos.org` | nix-rootless own app | same installer; short app id `n.n3a` so rewritten paths fit | `nix-rootless-installer`, `nix-rootless-bundle` |
 | `android-prefix-termux` | `/data/data/com.termux/files/nix/store` | **rebuild the world** | Prefixed Nix on Termux | [nix-prefix](nix-prefix/) Bionic `armv8.2-a` | `nix-prefix-stage1`, `nix-prefix-termux-installer` |
 | `android-prefix-app` | `/data/data/n.n3a/files/nix/store` | **rebuild the world** | Prefixed Nix own app | nix-prefix bootstrap aimed at `n.n3a` | `nix-prefix-stage1`, `nix-prefix-bionic-hello` |
@@ -73,7 +73,7 @@ Own-app tracks use application id **`n.n3a`** (short on purpose): Android puts f
 | Platform | Store | Cache | What it is |
 | :-- | :-- | :-- | :-- |
 | **`android-gvx`** | `/nix/store` via gvx | reuse | Full Linux guest in `n.n3a` (`termux-apk` + bridge) |
-| **`android-rootless-termux`** | `/nix/store` → `…/com.termux/files/home/.nix-rootless/s/…` | reuse | nix-rootless inside stock Termux |
+| **`android-rootless-termux`** | `/nix/store` → `/data/data/com.termux/files/n/s/…` | reuse | nix-rootless inside stock Termux (short prefix; not `~/.nix-rootless`) |
 | **`android-rootless-app`** | `/nix/store` → `/data/data/n.n3a/files/n/s/…` | reuse | nix-rootless inside `n.n3a` |
 | **`android-prefix-termux`** | `/data/data/com.termux/files/nix/store` | rebuild | nix-prefix Bionic on Termux |
 | **`android-prefix-app`** | `/data/data/n.n3a/files/nix/store` | rebuild | nix-prefix Bionic aimed at the `n.n3a` app |

@@ -34,10 +34,12 @@
         Android nix-rootless on Termux (com.termux):
           Installer path-patches /nix/store/<hash>-… into
             <prefix>/s/<padded-id>-…
-          Default prefix on Termux:
-            /data/data/com.termux/files/home/.nix-rootless
-          (any shorter path under the Termux files tree also works).
-          Then: . <prefix>/activate
+          <prefix>/s/<id> must fit in 43 chars (/nix/store/ + 32-char hash).
+          ~/.nix-rootless under Termux is too long
+          (/data/data/com.termux/files/home/.nix-rootless = 46).
+          Use a short prefix, e.g.:
+            /data/data/com.termux/files/n
+          Then: . /data/data/com.termux/files/n/activate
           Reuses cache.nixos.org. No gvx / guest-bridge.
             nix3a-update   # after setting NIX3A_FLAKE
       '';
