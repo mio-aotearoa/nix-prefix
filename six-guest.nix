@@ -8,7 +8,7 @@
   # (Android, Switch 2 and iOS are all aarch64). Unused by the default guest;
   # your own guestFor may switch on it.
   # Must be a real launcher id from lib.allPlatforms (no shared "default").
-  platform ? "linux",
+  platform ? "switch2",
   # Single interactive user. Defaults to root; set e.g. { name = "nix3a"; }
   # for a non-root account (uid/gid 1000, home /home/<name>). Root remains
   # for PID 1; interactive sessions drop to this user when a host starts a

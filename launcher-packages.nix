@@ -13,7 +13,6 @@
     "ios"
     "ios-prefix"
     "windows"
-    "linux"
   ],
 }:
 let
@@ -255,12 +254,12 @@ in
           pkgs.stdenv.hostPlatform.isx86_64 && (want "android-rootless-termux" || want "android-rootless-app")
         )
         {
-      # Same installer; path-patches /nix/store → <prefix>/s/….
-      # <prefix>/s/<id> must fit in 43 chars; Termux ~/.nix-rootless is too long.
-      # Termux: /data/data/com.termux/files/n
-      # Own app: /data/data/n.n3a/files/n
-      nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
-      nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
+          # Same installer; path-patches /nix/store → <prefix>/s/….
+          # <prefix>/s/<id> must fit in 43 chars; Termux ~/.nix-rootless is too long.
+          # Termux: /data/data/com.termux/files/n
+          # Own app: /data/data/n.n3a/files/n
+          nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
+          nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
         }
     # nix-prefix: rebuild-the-world prefixed stores (not cache.nixos.org).
     //

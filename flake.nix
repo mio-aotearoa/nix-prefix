@@ -120,7 +120,6 @@
         "switch2"
         "ios"
         "windows"
-        "linux"
       ];
       rebuildPlatforms = [
         "android-prefix-termux"
@@ -250,9 +249,6 @@
             // lib.optionalAttrs (want "windows") {
               windows-amd64 = call x86_64 "windows" [ ];
               windows-arm64 = call aarch64 "windows" [ ];
-            }
-            // lib.optionalAttrs (want "linux") {
-              linux = call pkgs "linux" [ ];
             };
           # Shared rootfs-* attrs come from one enabled cache guest (prefer
           # switch2 for compressed Btrfs layouts). Each launcher still uses its
@@ -262,12 +258,11 @@
             || guests ? ios
             || guests ? "android-gvx"
             || guests ? "android-rootless-termux"
-            || guests ? "android-rootless-app"
-            || guests ? linux;
+            || guests ? "android-rootless-app";
           layoutGuest =
             if hasCacheGuest then
               guests.switch2 or guests.ios or guests."android-gvx" or guests."android-rootless-termux"
-                or guests."android-rootless-app" or guests.linux
+                or guests."android-rootless-app"
             else
               null;
           guestPackages =
@@ -282,27 +277,28 @@
             inherit pkgs inputs guests;
             enablePlatforms = platforms';
           };
-          hostDir =
-            if guests ? linux then
-              import ./guest-folder.nix {
+          # Host-CPU folder try / init smoke tests (not a lib.allPlatforms entry).
+          hostDir = import ./guest-folder.nix {
+            inherit pkgs;
+            inherit
+              (import ./guest-image.nix {
                 inherit pkgs;
-                inherit
-                  (import ./guest-image.nix {
-                    inherit pkgs;
-                    guest = guests.linux;
-                  })
-                  tree
-                  ;
-              }
-            else
-              null;
+                guest = guestFor pkgs {
+                  platform = "switch2";
+                  extraPackages = [ ];
+                  options = { };
+                };
+              })
+              tree
+              ;
+          };
         in
         {
           inherit (launcher) shared;
           perGuest =
             guestPackages
             // launcher.perGuest
-            // lib.optionalAttrs (hostDir != null) {
+            // {
               run-guest-dir = import ./guest-run.nix {
                 inherit pkgs;
                 dir = hostDir;

@@ -41,9 +41,8 @@ All upstream projects are pinned flake inputs (`flake = false`) changed only thr
 | `ios` | `/nix/store` | reuse `cache.nixos.org` | iOS UML + interpreter | Kernarium + LinuxRunner | `nix3a-ios`, `kernarium-source`, `linuxrunner-source` |
 | `ios-prefix` | `/var/jb/nix/store` | **rebuild the world** | Rootless iOS prefixed Nix | [nix-prefix](nix-prefix/) iOS track | `nix-prefix-ios-toolkit` |
 | `windows` | `/nix/store` (via gvx) | reuse `cache.nixos.org` | Windows | gvx | `windows-amd64`, `windows-arm64` |
-| `linux` | `/nix/store` | reuse `cache.nixos.org` | Host Linux try | bubblewrap | `run-guest-dir`, `test-init` |
 
-Shorthands: `android` → gvx + both rootless; `android-rootless` → termux+app; `android-prefix` → termux+app; `prefix` → both android-prefix + `ios-prefix`. `lib.cachePlatforms` / `lib.rebuildPlatforms` list the two kinds.
+Shorthands: `android` → gvx + both rootless; `android-rootless` → termux+app; `android-prefix` → termux+app; `prefix` → both android-prefix + `ios-prefix`. `lib.cachePlatforms` / `lib.rebuildPlatforms` list the two kinds. Host helpers (not platforms): `run-guest-dir`, `test-init`.
 
 ```sh
 nix build 'path:.#rootfs-btrfs'          # four ordered 1 GiB segments of the 4 GiB Btrfs image
@@ -127,7 +126,7 @@ Each guest comes in a few layouts; pick what the host takes:
 | folder | `rootfs-dir` (tree plus its `/nix/store`), `rootfs-tar` | LinuxRunner (tar import), Linux containers |
 | OCI archive | `rootfs-oci` | Android and Windows (gvx has no root-as-folder and no Btrfs; it keeps the layers and an ext4 volume) |
 
-`nix run 'path:.#run-guest-dir'` runs the folder layout on a Linux host in a bubblewrap user namespace, for the host's own CPU (`run-guest-dir-plain` for the plain one). It copies the folder to `$GUEST_ROOT` (default `~/.local/share/nix3a/guest`) on first use, then keeps its state there. Both flavors have been run this way on x86-64.
+`nix run 'path:.#run-guest-dir'` (and `test-init`) are host helpers, not a platform: they run a host-CPU folder guest in bubblewrap for local smoke tests (`*-plain` for the plain flavor).
 
 The disk images are 4 GiB, Btrfs with zstd level 3, split into four 1 GiB files `root.000` through `root.003`. An image has no kernel, launcher or initrd. It needs a host that provides `/dev`, `/proc` and a writable `/run`, and runs `/usr/bin/bash -l`; hosts that boot a kernel start `/sbin/init` instead. Mount Btrfs with `compress=zstd:3` to compress new writes as well.
 
