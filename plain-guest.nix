@@ -3,7 +3,8 @@
   # Which launcher this guest is for. Same architecture can still differ
   # (Android, Switch 2 and iOS are all aarch64). Unused by the default guest;
   # your own guestFor may switch on it.
-  platform ? "default",
+  # Must be a real launcher id from lib.allPlatforms (no shared "default").
+  platform ? "linux",
   # Single interactive user. Defaults to root; set e.g. { name = "nix3a"; }.
   user ? { },
   # Extra knobs from mkTargets platformOptions.${platform}.

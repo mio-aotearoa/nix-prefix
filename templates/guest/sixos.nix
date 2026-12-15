@@ -2,10 +2,10 @@
 # `six-guest start` (a login as root does), look at them with `six-guest status`.
 #
 # nix3a calls this once per platform with:
-#   platform       cache / rebuild ids from nix3a.lib.allPlatforms
+#   platform       a real id from nix3a.lib.allPlatforms (no shared "default")
 #   extraPackages  platform extras from nix3a (e.g. Android bridge on android-gvx)
 #   options        platformOptions.<platform> from mkPackages
-#   user           { name, uid?, gid?, group?, home? } — default root
+#   user           { name, uid?, gid?, group?, home? } — defaults to root
 # Same CPU can still differ: Android, Switch 2 and iOS are all aarch64.
 # Shorthands: android, android-rootless, android-prefix, prefix.
 #

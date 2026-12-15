@@ -114,7 +114,6 @@
       # Android rootless + prefix each have Termux vs own-app (n.n3a) variants.
       # "android" / "android-rootless" / "android-prefix" / "prefix" are shorthands.
       cachePlatforms = [
-        "default"
         "android-gvx"
         "android-rootless-termux"
         "android-rootless-app"
@@ -219,12 +218,9 @@
               extraPackages = extra;
               options = platformOptions'.${platform} or { };
             };
-          # Only instantiate guests for enabled platforms (and linux for local try).
+          # Only instantiate guests for enabled platforms (no shared "default").
           guests =
             { }
-            // lib.optionalAttrs (want "default") {
-              default = call aarch64 "default" [ ];
-            }
             // lib.optionalAttrs (want "switch2") {
               switch2 = call aarch64 "switch2" [ ];
             }
@@ -258,19 +254,20 @@
             // lib.optionalAttrs (want "linux") {
               linux = call pkgs "linux" [ ];
             };
-          # Layouts: only cache platforms that carry /nix/store guests.
+          # Shared rootfs-* attrs come from one enabled cache guest (prefer
+          # switch2 for compressed Btrfs layouts). Each launcher still uses its
+          # own guest via guests.<platform>.
           hasCacheGuest =
-            guests ? default
+            guests ? switch2
+            || guests ? ios
             || guests ? "android-gvx"
             || guests ? "android-rootless-termux"
             || guests ? "android-rootless-app"
-            || guests ? switch2
-            || guests ? ios
             || guests ? linux;
           layoutGuest =
             if hasCacheGuest then
-              guests.default or guests."android-gvx" or guests."android-rootless-termux"
-                or guests."android-rootless-app" or guests.switch2 or guests.ios or guests.linux
+              guests.switch2 or guests.ios or guests."android-gvx" or guests."android-rootless-termux"
+                or guests."android-rootless-app" or guests.linux
             else
               null;
           guestPackages =
@@ -439,15 +436,15 @@
             bash -n ${plainTree}/usr/bin/init
             touch $out
           '';
-          # gvx gets the bridge (`am`); rootless and default do not.
+          # gvx gets the bridge (`am`); rootless and switch2 do not.
           # Proves mkTargets builds a distinct guest per Android backend.
           android-platforms =
             let
               aarch64 = nixpkgs.legacyPackages.aarch64-linux;
-              defaultTree =
+              switch2Tree =
                 (import ./guest-image.nix {
                   inherit pkgs;
-                  guest = mkGuest aarch64 { platform = "default"; };
+                  guest = mkGuest aarch64 { platform = "switch2"; };
                 }).tree;
               gvxTree =
                 (import ./guest-image.nix {
@@ -475,8 +472,8 @@
               test ! -e ${rootlessTermuxTree}/usr/bin/termux-x11
               test ! -e ${rootlessAppTree}/usr/bin/am
               test ! -e ${rootlessAppTree}/usr/bin/termux-x11
-              test ! -e ${defaultTree}/usr/bin/am
-              test ! -e ${defaultTree}/usr/bin/termux-x11
+              test ! -e ${switch2Tree}/usr/bin/am
+              test ! -e ${switch2Tree}/usr/bin/termux-x11
               touch $out
             '';
 
