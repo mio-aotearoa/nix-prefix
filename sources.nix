@@ -66,13 +66,26 @@ in
   # with Termux:API, Termux:GUI and Termux:X11 merged in as library modules of
   # the one app (patches/termux-plugins). The plugins keep their own Java
   # packages, so their code and the guest-side protocols stay as upstream
-  # wrote them.
+  # wrote them. Application id n.n3a.
   termux = pkgs.applyPatches {
     name = "termux-app-source";
     src = termux-merged;
     patches = map (name: ./patches/termux-plugins + "/${name}") (
       builtins.attrNames (builtins.readDir ./patches/termux-plugins)
     );
+  };
+
+  # Rebuild-the-world own-app host: normal Termux (bootstrap kept), application
+  # id nix3a.prefix — installs beside n.n3a and com.termux. No gvx, no plugin merge.
+  termux-prefix = pkgs.applyPatches {
+    name = "termux-prefix-app-source";
+    src = termux-app;
+    patches = [
+      ./patches/termux-prefix/0001-own-application-id.patch
+      ./patches/termux-prefix/0002-bootstrap-aarch64-only.patch
+      ./patches/termux/0003-arm64-only.patch
+      ./patches/termux-prefix/0003-ndk-abi-arm64-only.patch
+    ];
   };
 
   # The plugins copied into the patched Termux tree, before the patches that

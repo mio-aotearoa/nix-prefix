@@ -1,0 +1,169 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 33c88d1..d7265ca 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -41,6 +41,7 @@ android {
+     }
+ 
+     defaultConfig {
++        applicationId "nix3a.prefix"
+         minSdkVersion project.properties.minSdkVersion.toInteger()
+         targetSdkVersion project.properties.targetSdkVersion.toInteger()
+         versionCode 118
+@@ -51,8 +52,8 @@ android {
+ 
+         buildConfigField "String", "TERMUX_PACKAGE_VARIANT", "\"" + project.ext.packageVariant + "\"" // Used by TermuxApplication class
+ 
+-        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux"
+-        manifestPlaceholders.TERMUX_APP_NAME = "Termux"
++        manifestPlaceholders.TERMUX_PACKAGE_NAME = "nix3a.prefix"
++        manifestPlaceholders.TERMUX_APP_NAME = "nix3a-prefix"
+         manifestPlaceholders.TERMUX_API_APP_NAME = "Termux:API"
+         manifestPlaceholders.TERMUX_BOOT_APP_NAME = "Termux:Boot"
+         manifestPlaceholders.TERMUX_FLOAT_APP_NAME = "Termux:Float"
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index cbd2992..454ebde 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,8 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ 
+ <!DOCTYPE resources [
+-    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+-    <!ENTITY TERMUX_APP_NAME "Termux">
++    <!ENTITY TERMUX_PACKAGE_NAME "nix3a.prefix">
++    <!ENTITY TERMUX_APP_NAME "nix3a-prefix">
+     <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+     <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+     <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+diff --git a/app/src/main/res/xml/shortcuts.xml b/app/src/main/res/xml/shortcuts.xml
+index dcd8d34..f4e5ab4 100644
+--- a/app/src/main/res/xml/shortcuts.xml
++++ b/app/src/main/res/xml/shortcuts.xml
+@@ -18,7 +18,7 @@
+         tools:targetApi="n_mr1">
+         <intent
+             android:action="android.intent.action.RUN"
+-            android:targetPackage="com.termux"
++            android:targetPackage="nix3a.prefix"
+             android:targetClass="com.termux.app.TermuxActivity"
+             android:name="android.shortcut.conversation"/>
+     </shortcut>
+@@ -31,7 +31,7 @@
+         tools:targetApi="n_mr1">
+         <intent
+             android:action="android.intent.action.RUN"
+-            android:targetPackage="com.termux"
++            android:targetPackage="nix3a.prefix"
+             android:targetClass="com.termux.app.TermuxActivity"
+             android:name="android.shortcut.conversation">
+             <extra android:name="com.termux.app.failsafe_session" android:value="true"/>
+@@ -46,7 +46,7 @@
+         tools:targetApi="n_mr1">
+         <intent
+             android:action="android.intent.action.VIEW"
+-            android:targetPackage="com.termux"
++            android:targetPackage="nix3a.prefix"
+             android:targetClass="com.termux.app.activities.SettingsActivity"
+             android:name="android.shortcut.conversation"/>
+     </shortcut>
+diff --git a/gradle.properties b/gradle.properties
+index aceaa65..2a621d9 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -15,7 +15,7 @@
+ org.gradle.jvmargs=-Xmx2048M
+ android.useAndroidX=true
+ 
+-minSdkVersion=21
++minSdkVersion=30
+ targetSdkVersion=28
+ ndkVersion=29.0.14206865
+ compileSdkVersion=36
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
+index 534936f..2129b7a 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
+@@ -349,7 +349,10 @@ public final class TermuxConstants {
+     /** Termux app name */
+     public static final String TERMUX_APP_NAME = "Termux"; // Default: "Termux"
+     /** Termux package name */
+-    public static final String TERMUX_PACKAGE_NAME = "com.termux"; // Default: "com.termux"
++    public static final String TERMUX_PACKAGE_NAME = "nix3a.prefix"; // Default: "com.termux"
++
++    /** The Java package of the app's sources; class names are built from this, not from the application id. */
++    public static final String TERMUX_APP_JAVA_PACKAGE_NAME = "com.termux";
+     /** Termux GitHub repo name */
+     public static final String TERMUX_GITHUB_REPO_NAME = "termux-app"; // Default: "termux-app"
+     /** Termux GitHub repo url */
+@@ -925,17 +928,17 @@ public final class TermuxConstants {
+ 
+ 
+         /** Termux app BuildConfig class name */
+-        public static final String BUILD_CONFIG_CLASS_NAME = TERMUX_PACKAGE_NAME + ".BuildConfig"; // Default: "com.termux.BuildConfig"
++        public static final String BUILD_CONFIG_CLASS_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".BuildConfig"; // Default: "com.termux.BuildConfig"
+ 
+         /** Termux app FileShareReceiverActivity class name */
+-        public static final String FILE_SHARE_RECEIVER_ACTIVITY_CLASS_NAME = TERMUX_PACKAGE_NAME + ".app.api.file.FileShareReceiverActivity"; // Default: "com.termux.app.api.file.FileShareReceiverActivity"
++        public static final String FILE_SHARE_RECEIVER_ACTIVITY_CLASS_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".app.api.file.FileShareReceiverActivity"; // Default: "com.termux.app.api.file.FileShareReceiverActivity"
+ 
+         /** Termux app FileViewReceiverActivity class name */
+-        public static final String FILE_VIEW_RECEIVER_ACTIVITY_CLASS_NAME = TERMUX_PACKAGE_NAME + ".app.api.file.FileViewReceiverActivity"; // Default: "com.termux.app.api.file.FileViewReceiverActivity"
++        public static final String FILE_VIEW_RECEIVER_ACTIVITY_CLASS_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".app.api.file.FileViewReceiverActivity"; // Default: "com.termux.app.api.file.FileViewReceiverActivity"
+ 
+ 
+         /** Termux app core activity name. */
+-        public static final String TERMUX_ACTIVITY_NAME = TERMUX_PACKAGE_NAME + ".app.TermuxActivity"; // Default: "com.termux.app.TermuxActivity"
++        public static final String TERMUX_ACTIVITY_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".app.TermuxActivity"; // Default: "com.termux.app.TermuxActivity"
+ 
+         /**
+          * Termux app core activity.
+@@ -969,14 +972,14 @@ public final class TermuxConstants {
+ 
+ 
+         /** Termux app settings activity name. */
+-        public static final String TERMUX_SETTINGS_ACTIVITY_NAME = TERMUX_PACKAGE_NAME + ".app.activities.SettingsActivity"; // Default: "com.termux.app.activities.SettingsActivity"
++        public static final String TERMUX_SETTINGS_ACTIVITY_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".app.activities.SettingsActivity"; // Default: "com.termux.app.activities.SettingsActivity"
+ 
+ 
+ 
+ 
+ 
+         /** Termux app core service name. */
+-        public static final String TERMUX_SERVICE_NAME = TERMUX_PACKAGE_NAME + ".app.TermuxService"; // Default: "com.termux.app.TermuxService"
++        public static final String TERMUX_SERVICE_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".app.TermuxService"; // Default: "com.termux.app.TermuxService"
+ 
+         /**
+          * Termux app core service.
+@@ -1120,7 +1123,7 @@ public final class TermuxConstants {
+ 
+ 
+         /** Termux app run command service name. */
+-        public static final String RUN_COMMAND_SERVICE_NAME = TERMUX_PACKAGE_NAME + ".app.RunCommandService"; // Termux app service to receive commands from 3rd party apps "com.termux.app.RunCommandService"
++        public static final String RUN_COMMAND_SERVICE_NAME = TERMUX_APP_JAVA_PACKAGE_NAME + ".app.RunCommandService"; // Termux app service to receive commands from 3rd party apps "com.termux.app.RunCommandService"
+ 
+         /**
+          * Termux app run command service to receive commands sent by 3rd party apps.
+diff --git a/termux-shared/src/main/res/values/strings.xml b/termux-shared/src/main/res/values/strings.xml
+index d585e24..e2bd0c1 100644
+--- a/termux-shared/src/main/res/values/strings.xml
++++ b/termux-shared/src/main/res/values/strings.xml
+@@ -1,15 +1,15 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ 
+ <!DOCTYPE resources [
+-    <!ENTITY TERMUX_PACKAGE_NAME "com.termux">
+-    <!ENTITY TERMUX_APP_NAME "Termux">
++    <!ENTITY TERMUX_PACKAGE_NAME "nix3a.prefix">
++    <!ENTITY TERMUX_APP_NAME "nix3a-prefix">
+     <!ENTITY TERMUX_API_APP_NAME "Termux:API">
+     <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
+     <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+     <!ENTITY TERMUX_STYLING_APP_NAME "Termux:Styling">
+     <!ENTITY TERMUX_TASKER_APP_NAME "Termux:Tasker">
+     <!ENTITY TERMUX_WIDGET_APP_NAME "Termux:Widget">
+-    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/com.termux/files/usr">
++    <!ENTITY TERMUX_PREFIX_DIR_PATH "/data/data/nix3a.prefix/files/usr">
+     ]>
+ 
+ <resources>

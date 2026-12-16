@@ -22,7 +22,7 @@ pkgs:
 let
   inherit (pkgs) lib;
   # Non-root: user = { name = "n3a"; } or options.user (uid 1000, /home/n3a).
-  # android-rootless-app / android-prefix-app: short home under n.n3a.
+  # android-rootless-app: short home under n.n3a; android-prefix-app: under nix3a.prefix.
   user' = user // (options.user or { });
   home = import ./mk-home.nix { inherit home-manager; } pkgs {
     inherit platform;

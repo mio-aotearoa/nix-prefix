@@ -37,7 +37,7 @@ All upstream projects are pinned flake inputs (`flake = false`) changed only thr
 | `android-rootless-termux` | `/nix/store` → `/data/data/com.termux/files/n/s/…` | reuse `cache.nixos.org` | nix-rootless on Termux | [nix-rootless](https://tangled.org/superkenvery.tngl.sh/nix-rootless) rewrites into `<prefix>/s/<id>-…`; `<prefix>/s/<id>` must fit in 43 chars (`/nix/store/`+32-char hash). `…/home/.nix-rootless` is **too long** (46); Termux installer bakes `…/files/n` | `nix-rootless-termux-installer` (also raw `nix-rootless-installer`, `nix-rootless-bundle`) |
 | `android-rootless-app` | `/nix/store` → `/data/data/n.n3a/files/n/s/…` | reuse `cache.nixos.org` | nix-rootless own app | same engine; short app id `n.n3a`; app installer bakes `…/files/n` | `nix-rootless-app-installer` (also raw `nix-rootless-installer`, `nix-rootless-bundle`) |
 | `android-prefix-termux` | `/data/data/com.termux/files/nix/store` | **rebuild the world** | Prefixed Nix on Termux | [nix-prefix](nix-prefix/) Bionic `armv8.2-a` | `nix-prefix-stage1`, `nix-prefix-termux-installer` |
-| `android-prefix-app` | `/data/data/n.n3a/files/nix/store` | **rebuild the world** | Prefixed Nix own app | nix-prefix bootstrap aimed at `n.n3a` | `nix-prefix-stage1`, `nix-prefix-bionic-hello` |
+| `android-prefix-app` | `/data/data/nix3a.prefix/files/nix/store` | **rebuild the world** | Prefixed Nix own app `nix3a.prefix` | nix-prefix bootstrap aimed at `/data/data/nix3a.prefix/files/nix`; separate APK from gvx `n.n3a` | `nix-prefix-apk`, `nix-prefix-stage1`, `nix-prefix-bionic-hello` |
 | `ios` | `/nix/store` | reuse `cache.nixos.org` | iOS UML + interpreter | Kernarium + LinuxRunner | `nix3a-ios`, `kernarium-source`, `linuxrunner-source` |
 | `ios-prefix` | `/var/jb/nix/store` | **rebuild the world** | Rootless iOS prefixed Nix | [nix-prefix](nix-prefix/) iOS track | `nix-prefix-ios-toolkit` |
 | `windows` | `/nix/store` (via gvx) | reuse `cache.nixos.org` | Windows | gvx | `windows-amd64`, `windows-arm64` |
@@ -53,7 +53,8 @@ nix run 'path:.#test-services'           # exercise startup, retry and shutdown 
 
 nix build 'path:.#switch2-sd-card'       # NRO + Btrfs segments, laid out for the SD card root (`-ext4` for ext4)
 nix build 'path:.#lkl-btrfs-image-test'  # LKL's Btrfs driver reads our image (build machine, not the Switch kernel)
-nix build 'path:.#termux-apk'            # debug-signed APK with rungvx and the guest bundled
+nix build 'path:.#termux-apk'            # debug-signed gvx APK (id n.n3a) with rungvx and the guest bundled
+nix build 'path:.#nix-prefix-apk'        # rebuild-the-world host APK (id nix3a.prefix); no gvx
 nix build 'path:.#nix-rootless-termux-installer'  # stock Termux: self-extract → /data/data/com.termux/files/n
 nix build 'path:.#nix-rootless-app-installer'     # n.n3a app: self-extract → /data/data/n.n3a/files/n
 nix build 'path:.#nix3a-ios'             # both iOS backends (patched sources) and the guest as guest.btrfs and guest.tar
@@ -69,7 +70,7 @@ Use `path:.` for this repository: Nix's Git fetcher does not support its SHA-256
 `nx2linux-nro` builds the NX2Linux 0.5.1 NRO with devkitA64 and libounce (fetched by digest from the pinned `devkitpro/devkita64` layers and libounce release) and the LKL kernel it embeds, then runs upstream's `check-elf.py`, `check-svc.py` and `check-release.sh`. `patches/nx2linux` removes the Arch Linux overlay and the KDE menu entries; the guest ships its own userland. **Default SD layout is compressed Btrfs:** `switch2-sd-card` is `mkfs.btrfs --compress zstd:3` segments; use `switch2-sd-card-ext4` only if you need ext4. Copy the contents of `switch2-sd-card` to the root of the card (FAT32). `patches/nx2linux/0002-btrfs-root.patch` turns Btrfs on in the embedded kernel (upstream had `CONFIG_BTRFS_FS=n`) and makes the launcher try Btrfs (`compress=zstd:3`, so new writes are compressed) and then ext4 on the root segments in `switch/NX2Linux/disk/`. The kernel build checks that the option was applied; `lkl-btrfs-image-test` shows that LKL's Btrfs reads the image (this needs at least 128 MiB of kernel memory; the launcher uses 128 or 256 MiB). Not run on a Switch 2.
 
 ### Android
-Own-app tracks use application id **`n.n3a`** (short on purpose): Android puts files under `/data/data/<id>/…`, and path-patched or prefixed stores need short paths. Platforms:
+Own-app ids: **`n.n3a`** for gvx/rootless (short for path patching); **`nix3a.prefix`** for rebuild-the-world (longer is fine). Android files live under `/data/data/<id>/…`. Platforms:
 
 | Platform | Store | Cache | What it is |
 | :-- | :-- | :-- | :-- |
@@ -77,7 +78,7 @@ Own-app tracks use application id **`n.n3a`** (short on purpose): Android puts f
 | **`android-rootless-termux`** | `/nix/store` → `/data/data/com.termux/files/n/s/…` | reuse | nix-rootless inside stock Termux (`nix-rootless-termux-installer`; not `~/.nix-rootless`) |
 | **`android-rootless-app`** | `/nix/store` → `/data/data/n.n3a/files/n/s/…` | reuse | nix-rootless inside `n.n3a` (`nix-rootless-app-installer`; run from failsafe/`/system/bin/sh` until a rootless session exists) |
 | **`android-prefix-termux`** | `/data/data/com.termux/files/nix/store` | rebuild | nix-prefix Bionic on Termux |
-| **`android-prefix-app`** | `/data/data/n.n3a/files/nix/store` | rebuild | nix-prefix Bionic aimed at the `n.n3a` app |
+| **`android-prefix-app`** | `/data/data/nix3a.prefix/files/nix/store` | rebuild | nix-prefix Bionic in own APK `nix3a.prefix` (`nix-prefix-apk`) |
 
 Shorthands: `android`, `android-rootless`, `android-prefix`, `prefix` (see Targets table). In the guest, `nix` works after store registration (gvx), after `. …/activate` (rootless), or after the prefixed activate script (prefix). `nix3a-update` rebuilds from `NIX3A_FLAKE` (or `~/.config/nix3a/flake`).
 

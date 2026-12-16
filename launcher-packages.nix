@@ -165,6 +165,13 @@ let
       guestArchive = "${guestOciAndroid}";
     }
   );
+  # Prefixed-store own-app shell (nix3a.prefix); not the gvx guest terminal.
+  nixPrefixApk = lib.optionalAttrs (want "android-prefix-app") (
+    import ./termux-prefix-apk.nix {
+      inherit pkgs androidPkgs;
+      source = sources.termux-prefix;
+    }
+  );
 
   # ---- Switch 2 ----
   # devkitPro's SDK images are x86-64 only.
@@ -212,6 +219,7 @@ in
     nx2linux-source = sources.nx2linux;
     termux-source = sources.termux;
     termux-merged-source = sources.termux-merged;
+    termux-prefix-source = sources.termux-prefix;
     gvx-source = sources.gvx;
     linuxrunner-source = sources.linuxrunner;
     kernarium-source = sources.kernarium;
@@ -252,8 +260,12 @@ in
     // windows
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "switch2") switch2.perGuest
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-gvx") {
-      # gvx guest (full Linux userland in the app).
+      # gvx guest (full Linux userland in the app, id n.n3a).
       termux-apk = termuxApk;
+    }
+    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-prefix-app") {
+      # Rebuild-the-world host shell (id nix3a.prefix); install nix-prefix into …/files/nix.
+      nix-prefix-apk = nixPrefixApk;
     }
     //
       lib.optionalAttrs

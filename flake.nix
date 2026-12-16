@@ -137,8 +137,8 @@
       mkPlainGuest = pkgs: pkgs.callPackage ./plain-guest.nix { };
       # Two kinds of platform:
       #   cachePlatforms   — /nix/store + cache.nixos.org (no world rebuild)
-      #   rebuildPlatforms — nix-prefix custom storeDir (Bionic Termux / iOS / n.n3a)
-      # Android rootless + prefix each have Termux vs own-app (n.n3a) variants.
+      #   rebuildPlatforms — nix-prefix custom storeDir (Bionic Termux / iOS / nix3a.prefix)
+      # Android rootless uses n.n3a; android-prefix-app uses a separate APK id nix3a.prefix.
       # "android" / "android-rootless" / "android-prefix" / "prefix" are shorthands.
       cachePlatforms = [
         "android-gvx"
@@ -264,7 +264,7 @@
               android-prefix-termux = call aarch64 "android-prefix-termux" [ ];
             }
             // lib.optionalAttrs (want "android-prefix-app") {
-              # Own-app prefix (/data/data/n.n3a/files/nix); not a disk image.
+              # Own-app prefix (/data/data/nix3a.prefix/files/nix); APK id nix3a.prefix.
               android-prefix-app = call aarch64 "android-prefix-app" [ ];
             }
             // lib.optionalAttrs (want "ios") {
