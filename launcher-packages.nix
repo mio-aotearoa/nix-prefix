@@ -323,8 +323,12 @@ in
             nix-prefix-stage1 = np.nix-stage1;
             nix-prefix-bionic-hello = np.bionic-hello-aarch64;
           }
-          // lib.optionalAttrs (want "android-prefix-termux") {
-            # Stage-2 for /data/data/com.termux/files/nix (build.sh + prefixed --store).
+          # Stage-2 only exists when evaluating with the Termux storeDir
+          # (nix-prefix ./build.sh). Omit from normal flake check / host builds.
+          // lib.optionalAttrs (
+            want "android-prefix-termux"
+            && builtins.storeDir == "/data/data/com.termux/files/nix/store"
+          ) {
             nix-prefix-termux-installer = np.termux-installer-aarch64;
           }
         )

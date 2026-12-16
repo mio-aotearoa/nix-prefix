@@ -95,10 +95,14 @@
 
           # Smoke-test Bionic aarch64 armv8.2-a package (verifies Android NDK r27 Clang + Bionic linker64)
           bionic-hello-aarch64 = bionicAarch64Pkgs.hello;
-
-          # Flavor 2 (dramforever Stage 2): pure prefixed Bionic installers (fixed ISA per arch)
-          # Must be evaluated with `--store 'local?root=...&store=/data/data/com.termux/files/nix/store'`
-          # (via `./build.sh` or `./scripts/build-stage2.sh`).
+        }
+        # Flavor 2 (dramforever Stage 2): pure prefixed Bionic installers (fixed ISA per arch).
+        # Only exposed when builtins.storeDir is the Termux store — otherwise flake
+        # check / normal `nix build` would throw. Use `./build.sh` or
+        # `./scripts/build-stage2.sh` (prefixed --store).
+        // lib.optionalAttrs (
+          isLinux && builtins.storeDir == "/data/data/com.termux/files/nix/store"
+        ) {
           termux-installer = termuxBootstrap.default;
           termux-installer-aarch64 = termuxBootstrap.installer.aarch64;
           termux-installer-armv7l = termuxBootstrap.installer.armv7l;
