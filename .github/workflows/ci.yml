@@ -156,9 +156,10 @@ jobs:
         run: nix build --print-build-logs "path:.#nix-gvx-apk"
 
   # Stock Termux nix-rootless installer (~35 MiB self-extracting script).
+  # aarch64 nix-rootless payload — native arm64 runner (not x86 cross).
   nix-rootless-termux-installer:
     name: nix-rootless-termux-installer
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     needs: check
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     steps:

@@ -20,7 +20,8 @@ concurrency:
 jobs:
   rootless-termux:
     name: build + nightly release
-    runs-on: ubuntu-latest
+    # Installer embeds aarch64 nix-rootless; build natively on arm64.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
 
@@ -43,11 +44,11 @@ jobs:
           nix build --print-build-logs --out-link result-installer \
             "path:.#nix-rootless-termux-installer"
           nix build --print-build-logs --out-link result-check \
-            "path:.#checks.x86_64-linux.rootless-installers"
+            "path:.#checks.aarch64-linux.rootless-installers"
           nix build --print-build-logs --out-link result-pkg-unit \
-            "path:.#checks.x86_64-linux.termux-packages-unit"
+            "path:.#checks.aarch64-linux.termux-packages-unit"
           nix build --print-build-logs --out-link result-svc-unit \
-            "path:.#checks.x86_64-linux.termux-services-unit"
+            "path:.#checks.aarch64-linux.termux-services-unit"
 
       - name: Stage release assets
         run: |

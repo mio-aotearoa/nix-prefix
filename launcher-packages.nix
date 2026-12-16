@@ -282,9 +282,12 @@ in
       nix-rootless-apk = nixRootlessApk;
     }
     //
+      # aarch64-only: wraps nix-rootless's aarch64 installer (Termux/Android arm64).
+      # Build on ubuntu-24.04-arm; do not cross from x86_64.
       lib.optionalAttrs
         (
-          pkgs.stdenv.hostPlatform.isx86_64 && (want "android-rootless-termux" || want "android-rootless-app")
+          pkgs.stdenv.hostPlatform.isAarch64
+          && (want "android-rootless-termux" || want "android-rootless-app")
         )
         (
           let
