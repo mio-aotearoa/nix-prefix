@@ -8,10 +8,17 @@ verified on a device unless it says so. See the README for scope.
 Own-app APK ids: `nix3a.gvx` (gvx guest), `n.n3a` (rootless; short for path
 patching), `nix3a.prefix` (rebuild-the-world).
 
+- [x] Stock Termux rootless installer (`nix-rootless-termux-installer`): short
+      prefix `/data/data/com.termux/files/n`, `~/.bashrc` activate hook, HM tips
+      for `termuxPackages` / `termuxServices`; CI build + rolling release
+      `nightly-rootless-termux`.
+- [x] Declarative Termux apt + runit for Termux-hosted platforms (unit + VM
+      tests). On-device after `. …/n/activate`.
 - [ ] Wire nix-rootless into a first-class session type inside `nix-rootless-apk`
       (installers are packaged as `nix-rootless-*-installer`; today install then
       activate from a normal Termux session).
 - [ ] Confirm nix-rootless activate under `/data/data/n.n3a/files/n` on device.
+- [ ] Confirm stock Termux installer + HM apt/services on a real device.
 
 
 The gvx Termux fork (`nix3a.gvx` / `nix-gvx-apk`) has Termux:API, Termux:GUI

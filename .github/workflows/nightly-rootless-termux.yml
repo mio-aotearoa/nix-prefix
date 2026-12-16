@@ -1,0 +1,128 @@
+# Build the stock-Termux nix-rootless installer and publish a rolling
+# "nightly-rootless-termux" GitHub release. Use path:. (SHA-256 Git).
+name: Nightly rootless Termux
+
+on:
+  schedule:
+    # 06:45 UTC daily (after Switch 2 nightly)
+    - cron: "45 6 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+concurrency:
+  group: nightly-rootless-termux
+  cancel-in-progress: true
+
+jobs:
+  rootless-termux:
+    name: build + nightly release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
+            extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: nix3a
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build Termux nix-rootless installer
+        run: |
+          set -eu
+          nix build --print-build-logs --out-link result-installer \
+            "path:.#nix-rootless-termux-installer"
+          nix build --print-build-logs --out-link result-check \
+            "path:.#checks.x86_64-linux.rootless-installers"
+          nix build --print-build-logs --out-link result-pkg-unit \
+            "path:.#checks.x86_64-linux.termux-packages-unit"
+          nix build --print-build-logs --out-link result-svc-unit \
+            "path:.#checks.x86_64-linux.termux-services-unit"
+
+      - name: Stage release assets
+        run: |
+          set -eu
+          mkdir -p release-assets
+          cp -L result-installer release-assets/nix-rootless-termux-install.sh
+          chmod +x release-assets/nix-rootless-termux-install.sh
+
+          cat > release-assets/README-rootless-termux.txt <<'EOF'
+          nix3a android-rootless-termux nightly
+
+          Install inside stock Termux (com.termux) on arm64:
+
+            sh nix-rootless-termux-install.sh
+            # upgrades: sh nix-rootless-termux-install.sh --upgrade
+
+          Prefix is baked in: /data/data/com.termux/files/n
+          (~/.nix-rootless under Termux is too long for path patching.)
+
+          The installer appends `. …/n/activate` to ~/.bashrc when possible.
+          New sessions: open a new Termux tab, or run `. /data/data/com.termux/files/n/activate`.
+
+          Termux apt + runit via Home Manager (on the device, after activate):
+
+            imports = [
+              nix3a.homeManagerModules.termuxPackages
+              nix3a.homeManagerModules.termuxServices
+            ];
+            termux.packages = [ "git" "openssh" ];
+            termux.services.enable = true;
+            termux.services.services.sshd.enable = true;
+
+          Build from a checkout (SHA-256 Git → path:.):
+
+            nix build 'path:.#nix-rootless-termux-installer'
+          EOF
+
+          (
+            cd release-assets
+            sha256sum nix-rootless-termux-install.sh > SHA256SUMS
+          )
+          ls -lh release-assets
+
+      - name: Move rolling nightly tag
+        run: |
+          set -eu
+          git tag -f nightly-rootless-termux
+          git push origin refs/tags/nightly-rootless-termux --force
+
+      - name: Publish nightly release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly-rootless-termux
+          name: nightly-rootless-termux
+          prerelease: true
+          make_latest: false
+          body: |
+            Rolling **nightly-rootless-termux** build from `${{ github.sha }}`.
+
+            ## Install (stock Termux, arm64)
+
+            ```sh
+            sh nix-rootless-termux-install.sh
+            . /data/data/com.termux/files/n/activate
+            ```
+
+            Store path-patches into `/data/data/com.termux/files/n/s/…` and reuses
+            `cache.nixos.org`. Home Manager modules `termuxPackages` +
+            `termuxServices` manage apt and Termux runit on the device.
+
+            See `README-rootless-termux.txt` and `SHA256SUMS`.
+          files: |
+            release-assets/nix-rootless-termux-install.sh
+            release-assets/README-rootless-termux.txt
+            release-assets/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

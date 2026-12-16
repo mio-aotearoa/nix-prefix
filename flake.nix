@@ -476,26 +476,97 @@
             termuxBootstrapPackagesNix = ./nix-prefix/home-manager/termux-bootstrap-packages.nix;
             termuxServicesNix = ./nix-prefix/home-manager/termux-services.nix;
           };
-          # Baked NIX_ROOTLESS_HOME for both Android rootless installers.
+          # Baked NIX_ROOTLESS_HOME + run wrappers against a fake upstream.
           rootless-installers =
             let
               fake = pkgs.writeText "fake-rootless-upstream" ''
                 #!/bin/sh
-                echo "home=''${NIX_ROOTLESS_HOME:-unset}"
+                set -eu
+                mkdir -p "''${NIX_ROOTLESS_HOME}/bin"
+                printf '%s\n' "home=''${NIX_ROOTLESS_HOME:-unset}" > "''${NIX_ROOTLESS_HOME}/bin/probe"
+                printf '%s\n' 'echo activated' > "''${NIX_ROOTLESS_HOME}/activate"
+                echo "fake-upstream args:$*"
               '';
               wrap = import ./nix-rootless-android.nix {
                 inherit pkgs;
                 upstreamInstaller = fake;
               };
+              # Sandbox-safe paths (short enough for the path-patch budget).
+              testTermux = wrap.mkInstaller {
+                pname = "nix-rootless-termux-test-install.sh";
+                home = "/tmp/nix3a-rl-termux/n";
+                label = "test Termux";
+                requireDir = "/tmp/nix3a-rl-termux";
+                postInstall = ''
+                  echo "post-install-ok"
+                '';
+              };
+              testApp = wrap.mkInstaller {
+                pname = "nix-rootless-app-test-install.sh";
+                home = "/tmp/nix3a-rl-app/n";
+                label = "test app";
+                requireDir = "/tmp/nix3a-rl-app";
+              };
             in
-            pkgs.runCommand "rootless-installers-check" { } ''
-              set -eu
-              grep -F "NIX_ROOTLESS_HOME='/data/data/com.termux/files/n'" ${wrap.termux}
-              grep -F "NIX_ROOTLESS_HOME='/data/data/n.n3a/files/n'" ${wrap.app}
-              grep -F 'stock Termux (com.termux)' ${wrap.termux}
-              grep -F 'nix-rootless app (n.n3a)' ${wrap.app}
-              touch "$out"
-            '';
+            pkgs.runCommand "rootless-installers-check"
+              {
+                nativeBuildInputs = [
+                  pkgs.coreutils
+                  pkgs.gnugrep
+                  pkgs.bash
+                  pkgs.python3
+                ];
+              }
+              ''
+                set -eu
+                grep -F "NIX_ROOTLESS_HOME='/data/data/com.termux/files/n'" ${wrap.termux}
+                grep -F "NIX_ROOTLESS_HOME='/data/data/n.n3a/files/n'" ${wrap.app}
+                grep -F 'stock Termux (com.termux)' ${wrap.termux}
+                grep -F 'nix-rootless app (n.n3a)' ${wrap.app}
+                grep -F 'homeManagerModules.termuxPackages' ${wrap.termux}
+                grep -F 'termux.services.enable' ${wrap.termux}
+
+                echo "== functional: termux wrapper =="
+                mkdir -p /tmp/nix3a-rl-termux
+                export HOME=$(mktemp -d)
+                ${testTermux} | tee termux-out
+                grep -F 'home=/tmp/nix3a-rl-termux/n' /tmp/nix3a-rl-termux/n/bin/probe
+                grep -F 'post-install-ok' termux-out
+                grep -Fq '/tmp/nix3a-rl-termux/n/activate' "$HOME/.bashrc"
+                ${testTermux} --upgrade | tee termux-up
+                grep -F 'fake-upstream args:--upgrade' termux-up
+                if ${testTermux} --nope; then echo "expected usage failure" >&2; exit 1; fi
+
+                echo "== functional: app wrapper =="
+                mkdir -p /tmp/nix3a-rl-app
+                export HOME=$(mktemp -d)
+                ${testApp} | tee app-out
+                grep -F 'home=/tmp/nix3a-rl-app/n' /tmp/nix3a-rl-app/n/bin/probe
+                grep -Fq '/tmp/nix3a-rl-app/n/activate' "$HOME/.bashrc"
+
+                echo "== release installers: payload offset =="
+                # Second #!/bin/sh must be the embedded upstream installer.
+                python3 - <<'PY'
+                from pathlib import Path
+                for label, path in [
+                    ("termux", Path("${wrap.termux}")),
+                    ("app", Path("${wrap.app}")),
+                ]:
+                    data = path.read_bytes()
+                    first = data.find(b"#!/bin/sh")
+                    second = data.find(b"#!/bin/sh", first + 1)
+                    assert second > first, label
+                    header_lines = data[:second].count(b"\n")
+                    # tail -n +N uses 1-based line numbers; payload starts at header_lines+1.
+                    import re
+                    m = re.search(rb"tail -n \+(\d+)", data[:second])
+                    assert m, label
+                    assert int(m.group(1)) == header_lines + 1, (label, m.group(1), header_lines)
+                    print(f"  {label}: payload_line={int(m.group(1))} ok")
+                PY
+
+                touch "$out"
+              '';
         in
         {
           services = tests.check;

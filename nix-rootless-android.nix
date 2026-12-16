@@ -15,6 +15,8 @@ let
       label,
       # Directory that must exist before install (app/Termux files root).
       requireDir,
+      # Extra shell lines after a successful upstream install (before exit).
+      postInstall ? "",
     }:
     let
       header = pkgs.writeText "${pname}-header" ''
@@ -53,7 +55,17 @@ let
         chmod +x "$work/nix-rootless-install.sh"
         echo "Installing nix-rootless for ${label} → $NIX_ROOTLESS_HOME"
         sh "$work/nix-rootless-install.sh" "$@"
-        echo "Then: . $NIX_ROOTLESS_HOME/activate"
+        activate="$NIX_ROOTLESS_HOME/activate"
+        echo "Then: . $activate"
+        # Idempotent shell hook so new Termux/app sessions get nix on PATH.
+        if [ -n "''${HOME:-}" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then
+          rc="$HOME/.bashrc"
+          if [ ! -f "$rc" ] || ! grep -Fq "$activate" "$rc" 2>/dev/null; then
+            printf '\n# nix3a nix-rootless (%s)\n. %s\n' "$NIX_ROOTLESS_HOME" "$activate" >> "$rc"
+            echo "Appended activate to $rc"
+          fi
+        fi
+        ${postInstall}
         exit 0
       '';
     in
@@ -63,13 +75,27 @@ let
       cat ${upstreamInstaller} >> "$out"
       chmod +x "$out"
     '';
+
+  termuxPostInstall = ''
+    echo "Termux apt + runit (on-device Home Manager, after activate):"
+    echo "  imports = ["
+    echo "    nix3a.homeManagerModules.termuxPackages"
+    echo "    nix3a.homeManagerModules.termuxServices"
+    echo "  ];"
+    echo "  termux.packages = [ \"git\" \"openssh\" ];"
+    echo "  termux.services.enable = true;"
+    echo "  termux.services.services.sshd.enable = true;"
+  '';
 in
 {
+  inherit mkInstaller;
+
   termux = mkInstaller {
     pname = "nix-rootless-termux-install.sh";
     home = "/data/data/com.termux/files/n";
     label = "stock Termux (com.termux)";
     requireDir = "/data/data/com.termux/files";
+    postInstall = termuxPostInstall;
   };
 
   app = mkInstaller {
