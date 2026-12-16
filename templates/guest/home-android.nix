@@ -31,11 +31,13 @@
     })
 
     (lib.mkIf (platform == "android-rootless-termux") {
-      # Declarative Termux apt (like nix-darwin homebrew.brews), via
-      # nix3a.homeManagerModules.termuxPackages:
+      # Declarative Termux apt + runit (termux-services), via
+      # nix3a.homeManagerModules.termuxPackages / termuxServices:
       #   termux.packages = [ "git" "openssh" ];
       #   termux.onActivation.cleanup = "uninstall";
       #   termux.onActivation.autoremove = true;  # drop unused auto deps
+      #   termux.services.enable = true;
+      #   termux.services.services.sshd.enable = true;
       # Bootstrap zip pkgs are protected (apt shows them all as "manual").
 
       home.file.".config/nix3a/android".text = ''
@@ -47,8 +49,10 @@
           under Termux is too long for path patching (46 > 43).
           Reuses cache.nixos.org. No gvx / guest-bridge.
             nix3a-update   # after setting NIX3A_FLAKE
-          Apt packages: set termux.packages = [ "git" /* … */ ]; in home-manager
-          (optional termux.onActivation.cleanup = "uninstall").
+          Apt: termux.packages = [ "git" /* … */ ];
+            (optional termux.onActivation.cleanup = "uninstall").
+          Services (runit): termux.services.enable = true;
+            termux.services.services.sshd.enable = true;
       '';
     })
 

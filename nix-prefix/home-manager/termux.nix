@@ -11,6 +11,10 @@
 # Declarative apt packages (like nix-darwin homebrew.brews):
 #   termux.packages = [ "git" "openssh" ];
 #   termux.onActivation.cleanup = "uninstall";
+#
+# Termux runit services (termux-services):
+#   termux.services.enable = true;
+#   termux.services.services.sshd.enable = true;
 
 {
   config,
@@ -45,7 +49,10 @@ let
   '';
 in
 {
-  imports = [ ./termux-packages.nix ];
+  imports = [
+    ./termux-packages.nix
+    ./termux-services.nix
+  ];
 
   options.termux = {
     api = {

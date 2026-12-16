@@ -6,7 +6,7 @@
 
 {
   pkgs,
-  home-managerSrc ? pkgs.home-manager.src,
+  home-managerSrc,
 }:
 
 let
@@ -66,6 +66,11 @@ let
     cleanup = "uninstall";
   });
 
+  actCheck = pkgs.writeText "act-check.sh" (mkActivation {
+    packages = [ "git" ];
+    cleanup = "check";
+  });
+
   bootstrapList = pkgs.writeText "bootstrap.txt" (lib.concatStringsSep "\n" bootstrap + "\n");
 in
 pkgs.runCommand "termux-packages-unit"
@@ -93,6 +98,7 @@ pkgs.runCommand "termux-packages-unit"
     act_install=$(rewrite ${actInstall})
     act_cleanup=$(rewrite ${actCleanup})
     act_protect=$(rewrite ${actProtect})
+    act_check=$(rewrite ${actCheck})
 
     installed="$fake/installed"
     log="$fake/log/actions"
@@ -209,6 +215,21 @@ pkgs.runCommand "termux-packages-unit"
     grep -q 'UNINSTALL cowsay' "$log"
     if grep -q 'UNINSTALL bash' "$log"; then
       echo "must not uninstall bootstrap bash even if it was in managed state" >&2
+      exit 1
+    fi
+
+    echo "== 4) cleanup=check exits when managed extras remain =="
+    printf '%s\n' git openssh | sort > "$XDG_STATE_HOME/termux-packages/managed"
+    echo openssh >> "$installed"
+    sort -u "$installed" -o "$installed"
+    : > "$log"
+    if bash "$act_check"; then
+      echo "cleanup=check should have failed with openssh still managed" >&2
+      exit 1
+    fi
+    grep -qxF openssh "$installed"
+    if grep -q 'UNINSTALL openssh' "$log"; then
+      echo "cleanup=check must not uninstall" >&2
       exit 1
     fi
 

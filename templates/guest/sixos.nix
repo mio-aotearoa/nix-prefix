@@ -24,8 +24,8 @@ let
   # Non-root: user = { name = "n3a"; } or options.user (uid 1000, /home/n3a).
   # android-rootless-app: short home under n.n3a; android-prefix-app: under nix3a.prefix.
   user' = user // (options.user or { });
-  # Stock Termux apt/pkg (like nix-darwin homebrew): rootless-termux + prefix-termux.
-  termuxAptPlatforms = [
+  # Stock Termux apt + runit services: rootless-termux + prefix-termux.
+  termuxHostPlatforms = [
     "android-rootless-termux"
     "android-prefix-termux"
   ];
@@ -33,8 +33,9 @@ let
     import ./mk-home.nix
       {
         inherit home-manager;
-        extraModules = lib.optionals (lib.elem platform termuxAptPlatforms) [
+        extraModules = lib.optionals (lib.elem platform termuxHostPlatforms) [
           nix3a.homeManagerModules.termuxPackages
+          nix3a.homeManagerModules.termuxServices
         ];
       }
       pkgs

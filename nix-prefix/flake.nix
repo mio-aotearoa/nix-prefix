@@ -9,12 +9,21 @@
   inputs = {
     # Package-only unstable channel (faster than nixos-unstable; best for project flakes).
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      home-manager,
+    }:
     let
       lib = nixpkgs.lib;
+      home-managerSrc = home-manager.outPath;
       platforms = import ./platforms.nix { inherit lib; };
       forSystems = lib.genAttrs [
         "aarch64-darwin"
@@ -44,10 +53,12 @@
 
       # Reusable Home Manager modules for Termux
       homeManagerModules = {
-        # Prefixed Nix env + API/GUI helpers + declarative apt (termux.packages).
+        # Prefixed Nix env + API/GUI helpers + apt + runit services.
         termux = import ./home-manager/termux.nix;
         # Apt/pkg management only (also included by `termux`).
         termuxPackages = import ./home-manager/termux-packages.nix;
+        # Termux runit (termux-services); imports termuxPackages.
+        termuxServices = import ./home-manager/termux-services.nix;
         default = self.homeManagerModules.termux;
       };
 
@@ -152,13 +163,22 @@
           ios-toolkit = iosToolkit;
 
           # Stub pkg/apt: bootstrap vs managed vs foreign cleanup (no Docker).
-          termux-packages-unit = import ./tests/termux-packages-unit.nix { inherit pkgs; };
+          termux-packages-unit = import ./tests/termux-packages-unit.nix {
+            inherit pkgs home-managerSrc;
+          };
 
           # Same rules via real HM activation as u0_a100 in a QEMU/KVM VM.
-          termux-packages-vm = import ./tests/termux-packages-vm.nix { inherit pkgs; };
+          termux-packages-vm = import ./tests/termux-packages-vm.nix {
+            inherit pkgs home-managerSrc;
+          };
+
+          # Stub sv-enable/sv-disable for termux.services.
+          termux-services-unit = import ./tests/termux-services-unit.nix {
+            inherit pkgs home-managerSrc;
+          };
 
           vm-test = import ./tests/vm-test.nix {
-            inherit pkgs;
+            inherit pkgs home-managerSrc;
             nixStage1 = termuxBootstrap.nixStage1;
             bionicHelloAarch64 = bionicAarch64Pkgs.hello;
             inherit bionicAarch64Probe;

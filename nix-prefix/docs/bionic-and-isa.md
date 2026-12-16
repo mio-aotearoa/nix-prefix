@@ -33,4 +33,4 @@ Rather than fragmenting builds and caches across multiple ISA variants, `nix-pre
    - **FP16 (`fphp`/`asimdhp`), RDMA (`asimdrdm`), and CRC32 (`crc32`)** — hardware-accelerated checksums, math, and SIMD.
 3. **One unified binary cache:**
    - A single fixed `gcc.arch = "armv8.2-a"` produces **one deterministic store-path hash per package**, so release tarballs, the GitHub Pages `/data/data/com.termux/files/nix/store` binary cache, and on-device Home Manager builds all share the exact same store paths.
-   - `install.sh` automatically configures `extra-system-features = gccarch-armv8-a gccarch-armv8.1-a gccarch-armv8.2-a` in `/data/data/com.termux/files/nix/etc/nix/nix.conf`, and `termux-home-manager-init --flake` targets `gcc.arch = "armv8.2-a"` on `aarch64`.
+   - `install.sh` automatically configures `extra-system-features = gccarch-armv8-a gccarch-armv8.1-a gccarch-armv8.2-a` in `/data/data/com.termux/files/nix/etc/nix/nix.conf`, and `termux-home-manager-init` writes a flake targeting `gcc.arch = "armv8.2-a"` on `aarch64`.

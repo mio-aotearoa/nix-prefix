@@ -11,6 +11,7 @@
   termuxHmModule,
   termuxPackagesNix,
   termuxBootstrapPackagesNix,
+  termuxServicesNix,
   allPlatforms,
   cachePlatforms,
   rebuildPlatforms,
@@ -190,6 +191,29 @@ pkgs.runCommand "platforms-check"
     test -f ${termuxBootstrapPackagesNix}
     grep -F '"apt"' ${termuxBootstrapPackagesNix}
     grep -F '"termux-tools"' ${termuxBootstrapPackagesNix}
+
+    echo "== Termux runit services module (termux-services) =="
+    grep -F 'termux.services' ${homeAndroidNix}
+    grep -F 'termux.services' ${homePrefixNix}
+    grep -F 'termux-services.nix' ${termuxHmModule}
+    grep -F 'sv-enable' ${termuxServicesNix}
+    grep -F 'sv-disable' ${termuxServicesNix}
+    grep -F 'service-daemon' ${termuxServicesNix}
+    grep -F 'SVDIR' ${termuxServicesNix}
+    grep -F 'ensurePackage' ${termuxServicesNix}
+    grep -F 'termux-services' ${termuxServicesNix}
+
+    echo "== flake inputs: home-manager follows nixpkgs =="
+    grep -F 'home-manager' ${./flake.nix}
+    grep -F 'inputs.nixpkgs.follows' ${./flake.nix}
+    grep -F 'home-manager' ${./nix-prefix/flake.nix}
+    grep -F 'inputs.nixpkgs.follows' ${./nix-prefix/flake.nix}
+    grep -F 'home-manager.follows' ${./templates/guest/flake.nix}
+    if grep -Fq 'USE_FLAKE=0' ${./nix-prefix/bootstrap.nix}; then
+      echo "bootstrap.nix must not offer NIX_PATH/channel mode (USE_FLAKE=0)" >&2
+      exit 1
+    fi
+    grep -F 'home-manager switch --flake' ${./nix-prefix/bootstrap.nix}
 
     touch "$out"
   ''

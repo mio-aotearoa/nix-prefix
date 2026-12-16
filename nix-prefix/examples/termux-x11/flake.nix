@@ -6,10 +6,7 @@
     nix-prefix = {
       url = "path:../..";
     };
-    home-manager = {
-      url = "github:nix-community/home-manager";
-      inputs.nixpkgs.follows = "nix-prefix/nixpkgs";
-    };
+    home-manager.follows = "nix-prefix/home-manager";
   };
 
   outputs =

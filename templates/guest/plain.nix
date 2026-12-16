@@ -14,7 +14,7 @@ pkgs:
 let
   inherit (pkgs) lib;
   user' = user // (options.user or { });
-  termuxAptPlatforms = [
+  termuxHostPlatforms = [
     "android-rootless-termux"
     "android-prefix-termux"
   ];
@@ -22,8 +22,9 @@ let
     import ./mk-home.nix
       {
         inherit home-manager;
-        extraModules = lib.optionals (lib.elem platform termuxAptPlatforms) [
+        extraModules = lib.optionals (lib.elem platform termuxHostPlatforms) [
           nix3a.homeManagerModules.termuxPackages
+          nix3a.homeManagerModules.termuxServices
         ];
       }
       pkgs

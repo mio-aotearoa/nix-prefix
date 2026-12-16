@@ -9,7 +9,7 @@
 
 {
   pkgs,
-  home-managerSrc ? pkgs.home-manager.src,
+  home-managerSrc,
 }:
 
 let

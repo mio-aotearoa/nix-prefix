@@ -10,10 +10,12 @@
 {
   config = lib.mkMerge [
     (lib.mkIf (platform == "android-prefix-termux") {
-      # Declarative Termux apt (like nix-darwin homebrew.brews):
+      # Declarative Termux apt + runit (termux-services):
       #   termux.packages = [ "git" "openssh" ];
       #   termux.onActivation.cleanup = "uninstall";
       #   termux.onActivation.autoremove = true;
+      #   termux.services.enable = true;
+      #   termux.services.services.sshd.enable = true;
       # Bootstrap zip pkgs are protected (apt shows them all as "manual").
 
       home.file.".config/nix3a/android-prefix".text = ''
@@ -26,7 +28,9 @@
             . /data/data/com.termux/files/nix/etc/nix/termux-nix-env.sh
             nix --version
           Home Manager: nix-prefix.homeManagerModules.termux
-          Apt packages: termux.packages = [ "git" /* … */ ]; (pkg/apt on activation)
+          Apt: termux.packages = [ "git" /* … */ ]; (pkg/apt on activation)
+          Services (runit): termux.services.enable = true;
+            termux.services.services.sshd.enable = true;
           Fixed aarch64 ISA: armv8.2-a
       '';
     })

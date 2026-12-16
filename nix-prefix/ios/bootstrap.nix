@@ -13,14 +13,12 @@
 # default installer path produces a HOST-ONLY research payload. Do not ship it.
 # Device payloads must pass ios/validate-payload.sh.
 #
-# Usage (on aarch64-darwin):
-#   # Stage 1:
-#   nix-build ios/bootstrap.nix -A nixStage1
-#   # Stage 2 (pure dramforever bootstrap):
-#   nix-build --store 'local?root=/tmp/ios-stage2&store=/var/jb/nix/store' ios/bootstrap.nix -A installer
+# Usage (on aarch64-darwin, via the flake — do not rely on NIX_PATH / <nixpkgs>):
+#   nix build path:.#ios-nix-stage1
+#   # Stage 2 still needs a store with builtins.storeDir == /var/jb/nix/store
 
 {
-  pkgs ? import <nixpkgs> { },
+  pkgs ? throw "ios/bootstrap.nix: pass pkgs from a flake input (see flake.nix)",
 }:
 
 # Host must be an Apple Silicon Mac; device target is iOS Darwin (see iosPkgs).

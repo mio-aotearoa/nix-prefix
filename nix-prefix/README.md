@@ -23,12 +23,8 @@ home-manager --version
 ## Quick Start: Home Manager on Termux
 
 ```bash
-# Channel / NIX_PATH mode
+# Writes a flake (nixpkgs + home-manager inputs; fixed armv8.2-a on aarch64)
 termux-home-manager-init
-home-manager switch
-
-# Or Flake mode (targets the project's fixed armv8.2-a ISA on aarch64)
-termux-home-manager-init --flake
 home-manager switch --flake ~/.config/home-manager#$(id -un)
 ```
 

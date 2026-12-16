@@ -26,7 +26,9 @@
 {
   crossSystem ? null,
   system ? builtins.currentSystem,
-  nixpkgs ? <nixpkgs>,
+  # Prefer a flake-provided `pkgs` (or `nixpkgs` path from a flake input).
+  # Avoid `<nixpkgs>` / NIX_PATH; consumers should come through flake.nix.
+  nixpkgs ? throw "bootstrap.nix: pass pkgs or nixpkgs from a flake input",
   pkgs ? import nixpkgs { inherit system crossSystem; },
 }:
 
@@ -131,21 +133,23 @@ let
       #!${targetPkgs.bash}/bin/bash
       set -euo pipefail
 
-      USE_FLAKE=0
       FORCE=0
       NIXPKGS_SRC=""
       HM_SRC=""
 
       while [ $# -gt 0 ]; do
         case "$1" in
-          --flake) USE_FLAKE=1; shift ;;
+          # Flake is the only supported mode; keep --flake as a no-op for old scripts.
+          --flake) shift ;;
           --force|-f) FORCE=1; shift ;;
           --nixpkgs) NIXPKGS_SRC="$2"; shift 2 ;;
           --home-manager) HM_SRC="$2"; shift 2 ;;
           -h|--help)
-            echo "Usage: termux-home-manager-init [--flake] [--force] [--nixpkgs PATH_OR_URL] [--home-manager PATH_OR_URL]"
+            echo "Usage: termux-home-manager-init [--force] [--nixpkgs FLAKE_URL] [--home-manager FLAKE_URL]"
             echo ""
-            echo "Initializes ~/.config/home-manager/ for prefixed Bionic Nix on Termux (fixed aarch64 ISA: ${androidAarch64GccArch})."
+            echo "Writes a flake-based ~/.config/home-manager/ for prefixed Bionic Nix on Termux"
+            echo "(fixed aarch64 ISA: ${androidAarch64GccArch}). Pass flake URLs for nixpkgs /"
+            echo "home-manager inputs (defaults: nixpkgs-unstable + nix-community/home-manager)."
             exit 0
             ;;
           *)
@@ -219,23 +223,26 @@ let
         # Termux apt packages (like nix-darwin homebrew.brews):
         # termux.packages = [ "git" "openssh" ];
         # termux.onActivation.cleanup = "uninstall";
+
+        # Termux runit services (pkg install termux-services):
+        # termux.services.enable = true;
+        # termux.services.services.sshd.enable = true;
       }
       HOMENIX
         echo "Wrote $HM_DIR/home.nix"
       fi
 
-      if [ "$USE_FLAKE" -eq 1 ]; then
-        NIXPKGS_URL="''${NIXPKGS_SRC:-github:NixOS/nixpkgs/nixpkgs-unstable}"
-        HM_URL="''${HM_SRC:-github:nix-community/home-manager}"
-        if [ -n "$FIXED_GCC_ARCH" ]; then
-          GCC_ARCH_LINE="      gcc.arch = \"$FIXED_GCC_ARCH\";"
-        else
-          GCC_ARCH_LINE=""
-        fi
-        if [ -e "$HM_DIR/flake.nix" ] && [ "$FORCE" -ne 1 ]; then
-          echo "Existing $HM_DIR/flake.nix found (pass --force to overwrite)."
-        else
-          cat > "$HM_DIR/flake.nix" << FLAKENIX
+      NIXPKGS_URL="''${NIXPKGS_SRC:-github:NixOS/nixpkgs/nixpkgs-unstable}"
+      HM_URL="''${HM_SRC:-github:nix-community/home-manager}"
+      if [ -n "$FIXED_GCC_ARCH" ]; then
+        GCC_ARCH_LINE="      gcc.arch = \"$FIXED_GCC_ARCH\";"
+      else
+        GCC_ARCH_LINE=""
+      fi
+      if [ -e "$HM_DIR/flake.nix" ] && [ "$FORCE" -ne 1 ]; then
+        echo "Existing $HM_DIR/flake.nix found (pass --force to overwrite)."
+      else
+        cat > "$HM_DIR/flake.nix" << FLAKENIX
       {
         description = "Termux Home Manager configuration (Android Bionic)";
 
@@ -276,16 +283,11 @@ let
           };
       }
       FLAKENIX
-          echo "Wrote $HM_DIR/flake.nix (Bionic target: $BIONIC_CONFIG''${FIXED_GCC_ARCH:+, gcc.arch=$FIXED_GCC_ARCH})"
-        fi
-        echo ""
-        echo "Next step (flake mode):"
-        echo "  home-manager switch --flake $HM_DIR#$CUR_USER"
-      else
-        echo ""
-        echo "Next step (channel / NIX_PATH mode):"
-        echo "  home-manager switch"
+        echo "Wrote $HM_DIR/flake.nix (Bionic target: $BIONIC_CONFIG''${FIXED_GCC_ARCH:+, gcc.arch=$FIXED_GCC_ARCH})"
       fi
+      echo ""
+      echo "Next step:"
+      echo "  home-manager switch --flake $HM_DIR#$CUR_USER"
       EOF
       chmod +x $out/bin/termux-home-manager-init
     '';
@@ -503,6 +505,8 @@ let
         chmod 644 "$CONF_DIR/termux-packages.nix"
         cp ./termux-bootstrap-packages.nix "$CONF_DIR/termux-bootstrap-packages.nix"
         chmod 644 "$CONF_DIR/termux-bootstrap-packages.nix"
+        cp ./termux-services.nix "$CONF_DIR/termux-services.nix"
+        chmod 644 "$CONF_DIR/termux-services.nix"
 
         echo "Initializing Nix database..."
         export NIX_STORE_DIR="$STORE_DIR"
@@ -537,9 +541,9 @@ let
         echo "Load the Nix environment (add to ~/.bashrc or ~/.zshrc):"
         echo "  . $CONF_DIR/termux-nix-env.sh"
         echo ""
-        echo "Then initialize Home Manager:"
+        echo "Then initialize Home Manager (flake):"
         echo "  termux-home-manager-init"
-        echo "  home-manager switch"
+        echo "  home-manager switch --flake ~/.config/home-manager#\$USER"
         echo ""
         echo "Optional Termux add-ons (install the apps from the same source as Termux):"
         echo "  pkg install termux-api && termux-api-doctor"
@@ -559,6 +563,9 @@ let
       );
       hmTermuxBootstrapPackages = pkgs.writeText "termux-bootstrap-packages.nix" (
         builtins.readFile ./home-manager/termux-bootstrap-packages.nix
+      );
+      hmTermuxServicesModule = pkgs.writeText "termux-services.nix" (
+        builtins.readFile ./home-manager/termux-services.nix
       );
 
       # Enforce dramforever's pure Stage-2 invariant: installer tarballs MUST be
@@ -601,6 +608,7 @@ let
             cp ${hmTermuxIntegrationModule} termux-integration.nix
             cp ${hmTermuxPackagesModule} termux-packages.nix
             cp ${hmTermuxBootstrapPackages} termux-bootstrap-packages.nix
+            cp ${hmTermuxServicesModule} termux-services.nix
 
             cat > README.txt << EOF
             Nix + Home Manager Pure Stage-2 Installer for Termux (${variantTag})
@@ -618,9 +626,9 @@ let
               1. Extract this tarball
               2. Run: sh ./install.sh
               3. Source environment: . ${confDir}/termux-nix-env.sh
-              4. Set up Home Manager:
+              4. Set up Home Manager (flake):
                    termux-home-manager-init
-                   home-manager switch
+                   home-manager switch --flake ~/.config/home-manager#\$USER
 
             Optional Termux add-ons (apps and signing keys must match Termux):
               Termux:API: pkg install termux-api, then termux-api-doctor

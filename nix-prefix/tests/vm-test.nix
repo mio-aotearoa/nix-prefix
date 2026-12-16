@@ -32,11 +32,12 @@
   bionicAarch64Probe,
   termuxBootstrap,
   nixpkgsSrc,
+  home-managerSrc,
   repoSrc,
 }:
 
 let
-  hmSrc = pkgs.home-manager.src;
+  hmSrc = home-managerSrc;
   homeManagerTermux = termuxBootstrap.mkHomeManagerTermux pkgs;
   termuxHomeManagerInit = termuxBootstrap.mkTermuxHomeManagerInit pkgs;
   hostArch = if pkgs.stdenv.hostPlatform.isAarch64 then "aarch64" else "x86_64";
@@ -168,12 +169,14 @@ pkgs.testers.runNixOSTest {
       cp ${repoSrc}/home-manager/termux-integration.nix "$NIX_PREFIX/etc/nix/termux-integration.nix"
       cp ${repoSrc}/home-manager/termux-packages.nix "$NIX_PREFIX/etc/nix/termux-packages.nix"
       cp ${repoSrc}/home-manager/termux-bootstrap-packages.nix "$NIX_PREFIX/etc/nix/termux-bootstrap-packages.nix"
+      cp ${repoSrc}/home-manager/termux-services.nix "$NIX_PREFIX/etc/nix/termux-services.nix"
       chmod 644 \
         "$NIX_PREFIX/etc/nix/termux-nix-env.sh" \
         "$NIX_PREFIX/etc/nix/home-manager-termux.nix" \
         "$NIX_PREFIX/etc/nix/termux-integration.nix" \
         "$NIX_PREFIX/etc/nix/termux-packages.nix" \
-        "$NIX_PREFIX/etc/nix/termux-bootstrap-packages.nix"
+        "$NIX_PREFIX/etc/nix/termux-bootstrap-packages.nix" \
+        "$NIX_PREFIX/etc/nix/termux-services.nix"
 
       cat > "$NIX_PREFIX/etc/nix/nix.conf" << 'EOF'
     build-users-group =

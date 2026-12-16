@@ -4,8 +4,7 @@
   inputs = {
     nix3a.url = "github:mio-aotearoa/nixos-as-an-app";
     nixpkgs.follows = "nix3a/nixpkgs";
-    home-manager.url = "github:nix-community/home-manager";
-    home-manager.inputs.nixpkgs.follows = "nixpkgs";
+    home-manager.follows = "nix3a/home-manager";
   };
 
   outputs =

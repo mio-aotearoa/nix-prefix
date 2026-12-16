@@ -10,6 +10,10 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     sixos = {
       url = "git+https://codeberg.org/amjoseph/sixos?rev=fd7259a6c736e0b21a90be79c89be9a3a093ccf9&shallow=1";
@@ -102,6 +106,7 @@
     {
       self,
       nixpkgs,
+      home-manager,
       sixos,
       infuse,
       nx2linux,
@@ -360,6 +365,7 @@
       homeManagerModules = {
         termux = nix-prefix.homeManagerModules.termux;
         termuxPackages = nix-prefix.homeManagerModules.termuxPackages;
+        termuxServices = nix-prefix.homeManagerModules.termuxServices;
       };
 
       lib = {
@@ -468,6 +474,7 @@
             termuxHmModule = ./nix-prefix/home-manager/termux.nix;
             termuxPackagesNix = ./nix-prefix/home-manager/termux-packages.nix;
             termuxBootstrapPackagesNix = ./nix-prefix/home-manager/termux-bootstrap-packages.nix;
+            termuxServicesNix = ./nix-prefix/home-manager/termux-services.nix;
           };
           # Baked NIX_ROOTLESS_HOME for both Android rootless installers.
           rootless-installers =
@@ -516,10 +523,17 @@
           # Stub Termux pkg/apt: managed vs bootstrap vs foreign cleanup.
           termux-packages-unit = import ./nix-prefix/tests/termux-packages-unit.nix {
             inherit pkgs;
+            home-managerSrc = home-manager.outPath;
           };
           # QEMU/KVM: HM activation as Termux user with stub pkg/apt.
           termux-packages-vm = import ./nix-prefix/tests/termux-packages-vm.nix {
             inherit pkgs;
+            home-managerSrc = home-manager.outPath;
+          };
+          # Stub Termux runit (sv-enable / sv-disable).
+          termux-services-unit = import ./nix-prefix/tests/termux-services-unit.nix {
+            inherit pkgs;
+            home-managerSrc = home-manager.outPath;
           };
         }
         // sources
