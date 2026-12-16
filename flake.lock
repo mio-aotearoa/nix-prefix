@@ -214,16 +214,17 @@
       "locked": {
         "lastModified": 1731146906,
         "narHash": "sha256-n7aJu2S3c4A8MBuyJKsN/8yD+mIPpCDQ8x30hSKt7qY=",
-        "owner": "ish-app",
-        "repo": "linux",
+        "ref": "HEAD",
         "rev": "8ec9bf17f89c6dba818f3ed2427de4223e78644a",
-        "type": "github"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/ish-app/linux"
       },
       "original": {
-        "owner": "ish-app",
-        "repo": "linux",
         "rev": "8ec9bf17f89c6dba818f3ed2427de4223e78644a",
-        "type": "github"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/ish-app/linux"
       }
     },
     "linuxrunner-spirv-cross": {
@@ -248,16 +249,17 @@
       "locked": {
         "lastModified": 1796489027,
         "narHash": "sha256-ZKgi/L9xH2v/tJ4p7DM3Nz+PyGedA8urCWEM55DXA0s=",
-        "owner": "lkl",
-        "repo": "linux",
+        "ref": "HEAD",
         "rev": "642b93a78e92460fa95bb9fab0c9ed9565f3173d",
-        "type": "github"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/lkl/linux"
       },
       "original": {
-        "owner": "lkl",
-        "repo": "linux",
         "rev": "642b93a78e92460fa95bb9fab0c9ed9565f3173d",
-        "type": "github"
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/lkl/linux"
       }
     },
     "nix-prefix": {

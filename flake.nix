@@ -30,8 +30,9 @@
       url = "github:EreCore/NX2Linux/2ff8c2f97801c059d0a00fa2226ceb0bdc116e3a";
       flake = false;
     };
+    # The kernel archives have hit GitHub API rate limits in CI.
     lkl = {
-      url = "github:lkl/linux/642b93a78e92460fa95bb9fab0c9ed9565f3173d";
+      url = "git+https://github.com/lkl/linux?rev=642b93a78e92460fa95bb9fab0c9ed9565f3173d&shallow=1";
       flake = false;
     };
     # Android: Termux's terminal app, and gVisor Everywhere to sandbox the guest.
@@ -81,8 +82,9 @@
       url = "github:libarchive/libarchive/fc6563f5130d8a7ee1fc27c0e55baef35119f26c";
       flake = false;
     };
+    # Fetch the kernel over Git for the same reason as LKL.
     linuxrunner-linux = {
-      url = "github:ish-app/linux/8ec9bf17f89c6dba818f3ed2427de4223e78644a";
+      url = "git+https://github.com/ish-app/linux?rev=8ec9bf17f89c6dba818f3ed2427de4223e78644a&shallow=1";
       flake = false;
     };
     linuxrunner-spirv-cross = {
