@@ -55,6 +55,12 @@ nix build .#checks.x86_64-linux.vm-test -L
   nix build .#checks.x86_64-linux.termux-packages-unit -L
   ```
 
+- **VM (QEMU/KVM):** [`tests/termux-packages-vm.nix`](../tests/termux-packages-vm.nix) boots a NixOS VM as Termux user `u0_a100`, installs the same stubs under `/data/data/com.termux/files/usr`, and runs real Home Manager activation packages (`termux.packages` install → cleanup → bootstrap protect).
+
+  ```bash
+  nix build .#checks.x86_64-linux.termux-packages-vm -L
+  ```
+
 - **Integration (Docker):** Termux publishes [`termux/termux-docker`](https://github.com/termux/termux-docker) images with a real apt prefix. Needs a Docker daemon, `--privileged`, and `/entrypoint.sh` (pkg refuses root):
 
   ```bash

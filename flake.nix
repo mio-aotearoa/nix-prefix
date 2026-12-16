@@ -517,6 +517,10 @@
           termux-packages-unit = import ./nix-prefix/tests/termux-packages-unit.nix {
             inherit pkgs;
           };
+          # QEMU/KVM: HM activation as Termux user with stub pkg/apt.
+          termux-packages-vm = import ./nix-prefix/tests/termux-packages-vm.nix {
+            inherit pkgs;
+          };
         }
         // sources
       ) serviceTests;

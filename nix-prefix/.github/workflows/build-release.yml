@@ -56,6 +56,11 @@ jobs:
         run: |
           nix build .#checks.x86_64-linux.vm-test -L --no-link
 
+      - name: Run termux.packages unit + VM tests
+        run: |
+          nix build .#checks.x86_64-linux.termux-packages-unit -L --no-link
+          nix build .#checks.x86_64-linux.termux-packages-vm -L --no-link
+
   build:
     # aarch64 is the primary release (and the only arch used by the Pages cache).
     # x86_64 is built on demand via workflow_dispatch to stay within the 6h job limit.

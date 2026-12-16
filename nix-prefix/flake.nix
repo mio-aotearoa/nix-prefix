@@ -154,6 +154,9 @@
           # Stub pkg/apt: bootstrap vs managed vs foreign cleanup (no Docker).
           termux-packages-unit = import ./tests/termux-packages-unit.nix { inherit pkgs; };
 
+          # Same rules via real HM activation as u0_a100 in a QEMU/KVM VM.
+          termux-packages-vm = import ./tests/termux-packages-vm.nix { inherit pkgs; };
+
           vm-test = import ./tests/vm-test.nix {
             inherit pkgs;
             nixStage1 = termuxBootstrap.nixStage1;
