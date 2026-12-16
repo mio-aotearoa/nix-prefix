@@ -99,7 +99,10 @@
     nix-rootless.url = "git+https://tangled.org/superkenvery.tngl.sh/nix-rootless?rev=5a067839f7c15236f8ff5ca718d311260a48632c";
     # Prefixed-store tracks that rebuild the world (Bionic Termux + rootless iOS).
     # Not a github: fetch: keep the in-tree copy (see AGENTS.md / applyPatches).
-    nix-prefix.url = "path:./nix-prefix";
+    nix-prefix = {
+      url = "path:./nix-prefix";
+      inputs.home-manager.follows = "home-manager";
+    };
   };
 
   outputs =

@@ -262,6 +262,9 @@
     },
     "nix-prefix": {
       "inputs": {
+        "home-manager": [
+          "home-manager"
+        ],
         "nixpkgs": "nixpkgs"
       },
       "locked": {
