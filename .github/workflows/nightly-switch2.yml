@@ -1,5 +1,7 @@
 # Build Switch 2 launcher + SD-card images and publish a rolling "nightly"
-# GitHub release. The Switch 2 SDK is x86_64-only. Use path:. from a checkout.
+# GitHub release. The Switch 2 SDK is x86_64-only; the guest rootfs is aarch64.
+# Split across GitHub-hosted runners (no QEMU): NRO on ubuntu-latest, rootfs on
+# ubuntu-24.04-arm. Use path:. from a checkout.
 #
 # Assets stay under GitHub's 2 GiB/file limit: the 4 GiB disk is four ~1 GiB
 # segments (root.000 … root.003), uploaded separately for Btrfs and ext4.
@@ -21,8 +23,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  switch2:
-    name: build + nightly release
+  nro:
+    name: NRO (x86_64)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -39,20 +41,9 @@ jobs:
           docker-images: true
           swap-storage: false
 
-      # Guest rootfs is aarch64; writeText/runCommand preferLocalBuild needs
-      # binfmt when cache misses (SDK/NRO stay x86_64-only).
-      - name: Enable aarch64 user emulation
-        run: |
-          set -eu
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static binfmt-support
-          sudo update-binfmts --enable qemu-aarch64
-          update-binfmts --display | grep -E '^qemu-aarch64' -A2
-
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
           extra-conf: |
-            extra-platforms = aarch64-linux
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
@@ -61,31 +52,96 @@ jobs:
           name: nix3a
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      - name: Build Switch 2 NRO, SD cards, LKL check
+      - name: Build Switch 2 NRO
+        run: nix build --print-build-logs --out-link result-nro "path:.#nx2linux-nro"
+
+      - name: Upload NRO
+        uses: actions/upload-artifact@v4
+        with:
+          name: nx2linux-nro
+          path: result-nro/switch/NX2Linux/NX2Linux.nro
+          if-no-files-found: error
+
+  guest:
+    name: guest rootfs (aarch64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Free runner disk space
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
+            extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+
+      - uses: cachix/cachix-action@v18
+        with:
+          name: nix3a
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build guest segments + LKL Btrfs check
         run: |
           set -eu
-          nix build --print-build-logs --out-link result-nro "path:.#nx2linux-nro"
-          nix build --print-build-logs --out-link result-sd-btrfs "path:.#switch2-sd-card"
-          nix build --print-build-logs --out-link result-sd-ext4 "path:.#switch2-sd-card-ext4"
+          nix build --print-build-logs --out-link result-btrfs "path:.#rootfs-btrfs"
+          nix build --print-build-logs --out-link result-ext4 "path:.#rootfs-ext4"
           nix build --print-build-logs --out-link result-lkl "path:.#lkl-btrfs-image-test"
+
+      - name: Upload Btrfs segments
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-btrfs
+          path: result-btrfs/root.*
+          if-no-files-found: error
+
+      - name: Upload ext4 segments
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-ext4
+          path: result-ext4/root.*
+          if-no-files-found: error
+
+  release:
+    name: nightly release
+    needs: [nro, guest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
 
       - name: Stage release assets
         run: |
           set -eu
           mkdir -p release-assets
-          cp -L result-nro/switch/NX2Linux/NX2Linux.nro release-assets/NX2Linux.nro
+          cp -L artifacts/nx2linux-nro/NX2Linux.nro release-assets/NX2Linux.nro
 
           # Per-segment files (logical ~1 GiB each, often sparse). Do not upload
           # a single 4 GiB archive (GitHub's per-asset limit is 2 GiB).
           stage_segments() {
             local src=$1 kind=$2
-            for seg in "$src"/switch/NX2Linux/disk/root.*; do
+            for seg in "$src"/root.*; do
               base=$(basename "$seg")
               cp --sparse=always -L "$seg" "release-assets/switch2-${kind}-${base}"
             done
           }
-          stage_segments result-sd-btrfs btrfs
-          stage_segments result-sd-ext4 ext4
+          stage_segments artifacts/rootfs-btrfs btrfs
+          stage_segments artifacts/rootfs-ext4 ext4
 
           cat > release-assets/README-switch2.txt <<'EOF'
           nix3a Switch 2 nightly
