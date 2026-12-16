@@ -39,9 +39,20 @@ jobs:
           docker-images: true
           swap-storage: false
 
+      # Guest rootfs is aarch64; writeText/runCommand preferLocalBuild needs
+      # binfmt when cache misses (SDK/NRO stay x86_64-only).
+      - name: Enable aarch64 user emulation
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-aarch64
+          update-binfmts --display | grep -E '^qemu-aarch64' -A2
+
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
           extra-conf: |
+            extra-platforms = aarch64-linux
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
