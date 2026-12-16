@@ -81,5 +81,5 @@ Known limits:
       (services, guest-bridge, plain-guest, every `*-source`) and `test-init`
       on `ubuntu-latest` (x86_64) and `ubuntu-24.04-arm` (aarch64), with the
       nix3a Cachix cache. Heavier x86 builds and `nix-gvx-apk` follow on push /
-      workflow_dispatch. SHA-256 checkout uses `actions/checkout@v6` and
-      `GIT_DEFAULT_HASH=sha256`.
+      workflow_dispatch. Checkout uses `actions/checkout@v6` (repo is SHA-1;
+      do not set `GIT_DEFAULT_HASH=sha256`).

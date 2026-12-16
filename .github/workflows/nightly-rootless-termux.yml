@@ -1,5 +1,5 @@
 # Build the stock-Termux nix-rootless installer and publish a rolling
-# "nightly-rootless-termux" GitHub release. Use path:. (SHA-256 Git).
+# "nightly-rootless-termux" GitHub release. Use path:. from a checkout.
 name: Nightly rootless Termux
 
 on:
@@ -12,9 +12,6 @@ on:
 
 permissions:
   contents: write
-
-env:
-  GIT_DEFAULT_HASH: sha256
 
 concurrency:
   group: nightly-rootless-termux
@@ -81,7 +78,7 @@ jobs:
             termux.services.enable = true;
             termux.services.services.sshd.enable = true;
 
-          Build from a checkout (SHA-256 Git → path:.):
+          Build from a checkout:
 
             nix build 'path:.#nix-rootless-termux-installer'
           EOF

@@ -1,6 +1,4 @@
-# This repository uses SHA-256 Git objects. Always evaluate the flake as
-# `path:.` from a checkout: the `github:` fetcher does not support that
-# object format.
+# Prefer `path:.` in Nix commands from a checkout (stable local flake URL).
 name: CI
 
 on:
@@ -11,9 +9,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  GIT_DEFAULT_HASH: sha256
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

@@ -1,5 +1,5 @@
 # Build Switch 2 launcher + SD-card images and publish a rolling "nightly"
-# GitHub release. The Switch 2 SDK is x86_64-only. Use path:. (SHA-256 Git).
+# GitHub release. The Switch 2 SDK is x86_64-only. Use path:. from a checkout.
 #
 # Assets stay under GitHub's 2 GiB/file limit: the 4 GiB disk is four ~1 GiB
 # segments (root.000 … root.003), uploaded separately for Btrfs and ext4.
@@ -15,9 +15,6 @@ on:
 
 permissions:
   contents: write
-
-env:
-  GIT_DEFAULT_HASH: sha256
 
 concurrency:
   group: nightly-switch2
