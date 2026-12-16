@@ -32,14 +32,11 @@
     (lib.mkIf (platform == "android-rootless-termux") {
       home.file.".config/nix3a/android".text = ''
         Android nix-rootless on Termux (com.termux):
-          Installer path-patches /nix/store/<hash>-… into
-            <prefix>/s/<padded-id>-…
-          <prefix>/s/<id> must fit in 43 chars (/nix/store/ + 32-char hash).
-          ~/.nix-rootless under Termux is too long
-          (/data/data/com.termux/files/home/.nix-rootless = 46).
-          Use a short prefix, e.g.:
-            /data/data/com.termux/files/n
+          Host: nix build 'path:.#nix-rootless-termux-installer'
+          On device: sh nix-rootless-termux-install.sh
           Then: . /data/data/com.termux/files/n/activate
+          Prefix is baked in (/data/data/com.termux/files/n); ~/.nix-rootless
+          under Termux is too long for path patching (46 > 43).
           Reuses cache.nixos.org. No gvx / guest-bridge.
             nix3a-update   # after setting NIX3A_FLAKE
       '';
@@ -48,12 +45,13 @@
     (lib.mkIf (platform == "android-rootless-app") {
       home.file.".config/nix3a/android".text = ''
         Android nix-rootless in the nix3a app (application id n.n3a):
-          Installer path-patches /nix/store/<hash>-… into
-            /data/data/n.n3a/files/n/s/<padded-id>-…
-          Short app id so rewritten paths fit. Then:
-            . /data/data/n.n3a/files/n/activate
-            nix3a-update   # after setting NIX3A_FLAKE
+          Host: nix build 'path:.#nix-rootless-app-installer'
+          On device (failsafe /system/bin/sh or a rootless session):
+            sh nix-rootless-app-install.sh
+          Then: . /data/data/n.n3a/files/n/activate
+          Prefix is baked in (/data/data/n.n3a/files/n).
           Reuses cache.nixos.org. No bridge.
+            nix3a-update   # after setting NIX3A_FLAKE
       '';
     })
   ];

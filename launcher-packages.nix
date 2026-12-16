@@ -260,14 +260,28 @@ in
         (
           pkgs.stdenv.hostPlatform.isx86_64 && (want "android-rootless-termux" || want "android-rootless-app")
         )
-        {
-          # Same installer; path-patches /nix/store → <prefix>/s/….
-          # <prefix>/s/<id> must fit in 43 chars; Termux ~/.nix-rootless is too long.
-          # Termux: /data/data/com.termux/files/n
-          # Own app: /data/data/n.n3a/files/n
-          nix-rootless-installer = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
-          nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
-        }
+        (
+          let
+            upstreamInstaller = inputs.nix-rootless.packages.aarch64-linux.rootless-installer;
+            androidRootless = import ./nix-rootless-android.nix {
+              inherit pkgs upstreamInstaller;
+            };
+          in
+          {
+            # Raw upstream self-extracting installer (set NIX_ROOTLESS_HOME yourself).
+            # Path-patches /nix/store → <prefix>/s/…; <prefix>/s/<id> ≤ 43 chars.
+            nix-rootless-installer = upstreamInstaller;
+            nix-rootless-bundle = inputs.nix-rootless.packages.aarch64-linux.rootless-bundle;
+          }
+          // lib.optionalAttrs (want "android-rootless-termux") {
+            # Stock Termux: bakes NIX_ROOTLESS_HOME=/data/data/com.termux/files/n
+            nix-rootless-termux-installer = androidRootless.termux;
+          }
+          // lib.optionalAttrs (want "android-rootless-app") {
+            # Own app n.n3a: bakes NIX_ROOTLESS_HOME=/data/data/n.n3a/files/n
+            nix-rootless-app-installer = androidRootless.app;
+          }
+        )
     # nix-prefix: rebuild-the-world prefixed stores (not cache.nixos.org).
     //
       lib.optionalAttrs

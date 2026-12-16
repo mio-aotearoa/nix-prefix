@@ -7,9 +7,9 @@ verified on a device unless it says so. See the README for scope.
 
 Application id is `n.n3a` (short for nix-rootless path patching).
 
-- [ ] Wire nix-rootless into a Termux session type (installer is packaged as
-      `nix-rootless-installer`; today it is a separate asset, not the default
-      gvx session).
+- [ ] Wire nix-rootless into a Termux session type (installers are packaged as
+      `nix-rootless-termux-installer` / `nix-rootless-app-installer`; today they
+      are separate assets, not the default gvx session).
 - [ ] Confirm nix-rootless activate under `/data/data/n.n3a/files/n` on device.
 
 
