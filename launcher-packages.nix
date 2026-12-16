@@ -325,12 +325,12 @@ in
           }
           # Stage-2 only exists when evaluating with the Termux storeDir
           # (nix-prefix ./build.sh). Omit from normal flake check / host builds.
-          // lib.optionalAttrs (
-            want "android-prefix-termux"
-            && builtins.storeDir == "/data/data/com.termux/files/nix/store"
-          ) {
-            nix-prefix-termux-installer = np.termux-installer-aarch64;
-          }
+          //
+            lib.optionalAttrs
+              (want "android-prefix-termux" && builtins.storeDir == "/data/data/com.termux/files/nix/store")
+              {
+                nix-prefix-termux-installer = np.termux-installer-aarch64;
+              }
         )
     // lib.optionalAttrs (want "ios-prefix") {
       # Rootless iOS toolkit (/var/jb/nix). Native Mach-O closure still blocked;

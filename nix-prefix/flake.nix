@@ -100,9 +100,7 @@
         # Only exposed when builtins.storeDir is the Termux store — otherwise flake
         # check / normal `nix build` would throw. Use `./build.sh` or
         # `./scripts/build-stage2.sh` (prefixed --store).
-        // lib.optionalAttrs (
-          isLinux && builtins.storeDir == "/data/data/com.termux/files/nix/store"
-        ) {
+        // lib.optionalAttrs (isLinux && builtins.storeDir == "/data/data/com.termux/files/nix/store") {
           termux-installer = termuxBootstrap.default;
           termux-installer-aarch64 = termuxBootstrap.installer.aarch64;
           termux-installer-armv7l = termuxBootstrap.installer.armv7l;
