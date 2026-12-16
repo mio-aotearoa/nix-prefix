@@ -31,7 +31,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           extra-conf: |
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
@@ -76,7 +78,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           extra-conf: |
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
@@ -108,7 +112,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           extra-conf: |
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
@@ -135,7 +141,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           extra-conf: |
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
@@ -158,7 +166,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
         with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           extra-conf: |
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             extra-substituters = https://nix3a.cachix.org https://cache.nixos.org
             extra-trusted-public-keys = nix3a.cachix.org-1:w5ez9hEk6ca+jySgA9Rwb95Y6ffjJ7j9nsvarwyeVWc= cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
