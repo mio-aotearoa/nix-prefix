@@ -5,10 +5,10 @@
   rungvx,
   guestArchive,
 }:
-# The patched Termux app (see patches/termux and termux-plugins, with
-# Termux:API, Termux:GUI and Termux:X11 merged in) with rungvx and the guest
-# image bundled. Gradle dependencies come from termux-deps.json; refresh it
-# with:  nix build 'path:.#termux-apk.mitmCache.updateScript' && ./result
+# gvx own-app APK (application id nix3a.gvx): Termux:API/GUI/X11 merged in,
+# rungvx + guest image bundled. Distinct from nix-rootless-apk (n.n3a) and
+# nix-prefix-apk (nix3a.prefix). Gradle deps: termux-deps.json; refresh with
+#   nix build 'path:.#nix-gvx-apk.mitmCache.updateScript' && ./result
 let
   androidComposition = androidPkgs.androidenv.composeAndroidPackages {
     platformVersions = [ "36" ];
@@ -27,7 +27,7 @@ let
   gradle = pkgs.gradle_8; # AGP 8.13 breaks on Gradle >= 9.6
 in
 pkgs.stdenv.mkDerivation (finalAttrs: {
-  pname = "guest-terminal";
+  pname = "nix-gvx-apk";
   version = "0.118.0";
 
   src = source;

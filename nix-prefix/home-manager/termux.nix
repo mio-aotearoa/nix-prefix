@@ -7,6 +7,10 @@
 #
 # The module also connects the prefixed Nix environment to the Termux
 # add-ons. See docs/termux-api-and-gui.md.
+#
+# Declarative apt packages (like nix-darwin homebrew.brews):
+#   termux.packages = [ "git" "openssh" ];
+#   termux.onActivation.cleanup = "uninstall";
 
 {
   config,
@@ -16,7 +20,8 @@
 }:
 
 let
-  termuxPrefix = "/data/data/com.termux/files";
+  cfg = config.termux;
+  termuxPrefix = cfg.prefix;
   termuxUsrPrefix = "${termuxPrefix}/usr";
   nixPrefix = "${termuxPrefix}/nix";
   nixStoreDir = "${nixPrefix}/store";
@@ -26,8 +31,10 @@ let
   termuxTmpDir = "${termuxUsrPrefix}/tmp";
   nixEnvScript = "${nixConfDir}/termux-nix-env.sh";
 
-  integration = import ./termux-integration.nix { inherit lib; };
-  cfg = config.termux;
+  integration = import ./termux-integration.nix {
+    inherit lib;
+    termuxPrefix = cfg.prefix;
+  };
   apiTools = integration.mkTermuxApiTools pkgs;
   guiTools = integration.mkTermuxGuiTools pkgs { python = cfg.gui.pythonPackage; };
 
@@ -38,6 +45,8 @@ let
   '';
 in
 {
+  imports = [ ./termux-packages.nix ];
+
   options.termux = {
     api = {
       enable = lib.mkOption {
@@ -119,7 +128,7 @@ in
       nix.enable = lib.mkDefault false;
 
       # Preserve prefixed Nix environment and Android TMPDIR across shells.
-      # PREFIX is the standard Termux variable for /data/data/com.termux/files/usr;
+      # PREFIX is the standard Termux variable for …/files/usr;
       # the add-on scripts and `termux-am` lookups use it.
       home.sessionVariables = {
         NIX_PREFIX = lib.mkDefault nixPrefix;

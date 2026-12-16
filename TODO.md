@@ -5,18 +5,19 @@ verified on a device unless it says so. See the README for scope.
 
 ## One app on Android: Termux + API + GUI + X11
 
-Application id is `n.n3a` (short for nix-rootless path patching).
+Own-app APK ids: `nix3a.gvx` (gvx guest), `n.n3a` (rootless; short for path
+patching), `nix3a.prefix` (rebuild-the-world).
 
-- [ ] Wire nix-rootless into a Termux session type (installers are packaged as
-      `nix-rootless-termux-installer` / `nix-rootless-app-installer`; today they
-      are separate assets, not the default gvx session).
+- [ ] Wire nix-rootless into a first-class session type inside `nix-rootless-apk`
+      (installers are packaged as `nix-rootless-*-installer`; today install then
+      activate from a normal Termux session).
 - [ ] Confirm nix-rootless activate under `/data/data/n.n3a/files/n` on device.
 
 
-The Termux fork uses its own application id (`n.n3a`) and has
-Termux:API, Termux:GUI and Termux:X11 built into the same APK as library
-modules (`patches/termux-plugins`), with no plugin apps and no extra
-`sharedUserId`. The guest reaches them through `GuestBridge` (app) and
+The gvx Termux fork (`nix3a.gvx` / `nix-gvx-apk`) has Termux:API, Termux:GUI
+and Termux:X11 built into the same APK as library modules
+(`patches/termux-plugins`), with no plugin apps and no extra `sharedUserId`.
+The guest reaches them through `GuestBridge` (app) and
 `guest-bridge/guest-bridge.c` (guest).
 
 Status: the APK builds in the Nix sandbox, including the native X server
@@ -34,7 +35,7 @@ relay). None of the Android side has run on a device.
 - [ ] Termux:GUI hardware buffers need fd passing, which the TCP relay cannot
       do (see limits).
 - [ ] A Java unit test for `GuestBridge`'s `am` parsing (allow-list, extras).
-- [x] CI: build `termux-apk` on push / workflow_dispatch (guest-bridge is a flake check).
+- [x] CI: build `nix-gvx-apk` on push / workflow_dispatch (guest-bridge is a flake check).
 
 Known limits:
 
@@ -72,6 +73,6 @@ Known limits:
 - [x] CI: `.github/workflows/ci.yml` runs `nixfmt`, `nix flake check path:.`
       (services, guest-bridge, plain-guest, every `*-source`) and `test-init`
       on `ubuntu-latest` (x86_64) and `ubuntu-24.04-arm` (aarch64), with the
-      nix3a Cachix cache. Heavier x86 builds and `termux-apk` follow on push /
+      nix3a Cachix cache. Heavier x86 builds and `nix-gvx-apk` follow on push /
       workflow_dispatch. SHA-256 checkout uses `actions/checkout@v6` and
       `GIT_DEFAULT_HASH=sha256`.

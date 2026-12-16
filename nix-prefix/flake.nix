@@ -42,9 +42,12 @@
         termuxIntegration = import ./home-manager/termux-integration.nix { inherit lib; };
       };
 
-      # Reusable Home Manager module for Termux
+      # Reusable Home Manager modules for Termux
       homeManagerModules = {
+        # Prefixed Nix env + API/GUI helpers + declarative apt (termux.packages).
         termux = import ./home-manager/termux.nix;
+        # Apt/pkg management only (also included by `termux`).
+        termuxPackages = import ./home-manager/termux-packages.nix;
         default = self.homeManagerModules.termux;
       };
 
@@ -148,6 +151,9 @@
         {
           ios-toolkit = iosToolkit;
 
+          # Stub pkg/apt: bootstrap vs managed vs foreign cleanup (no Docker).
+          termux-packages-unit = import ./tests/termux-packages-unit.nix { inherit pkgs; };
+
           vm-test = import ./tests/vm-test.nix {
             inherit pkgs;
             nixStage1 = termuxBootstrap.nixStage1;
@@ -156,6 +162,28 @@
             termuxBootstrap = termuxBootstrap;
             nixpkgsSrc = nixpkgs.outPath;
             repoSrc = self;
+          };
+        }
+      );
+
+      # Real Termux apt via termux/termux-docker (needs Docker daemon + network).
+      apps = forSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          dockerTest = pkgs.writeShellApplication {
+            name = "termux-packages-docker-test";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.docker
+            ];
+            text = builtins.readFile ./tests/termux-packages-docker.sh;
+          };
+        in
+        {
+          termux-packages-docker-test = {
+            type = "app";
+            program = "${dockerTest}/bin/termux-packages-docker-test";
           };
         }
       );

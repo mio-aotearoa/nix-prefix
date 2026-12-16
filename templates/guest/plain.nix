@@ -14,10 +14,23 @@ pkgs:
 let
   inherit (pkgs) lib;
   user' = user // (options.user or { });
-  home = import ./mk-home.nix { inherit home-manager; } pkgs {
-    inherit platform;
-    user = user';
-  };
+  termuxAptPlatforms = [
+    "android-rootless-termux"
+    "android-prefix-termux"
+  ];
+  home =
+    import ./mk-home.nix
+      {
+        inherit home-manager;
+        extraModules = lib.optionals (lib.elem platform termuxAptPlatforms) [
+          nix3a.homeManagerModules.termuxPackages
+        ];
+      }
+      pkgs
+      {
+        inherit platform;
+        user = user';
+      };
   activateHome = pkgs.writeShellScript "activate-home-manager" ''
     set -eu
     stamp=/var/lib/nix3a/home-manager-activated

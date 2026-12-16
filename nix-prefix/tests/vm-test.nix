@@ -165,7 +165,15 @@ pkgs.testers.runNixOSTest {
 
       cp ${repoSrc}/termux-nix-env.sh "$NIX_PREFIX/etc/nix/termux-nix-env.sh"
       cp ${repoSrc}/home-manager/termux.nix "$NIX_PREFIX/etc/nix/home-manager-termux.nix"
-      chmod 644 "$NIX_PREFIX/etc/nix/termux-nix-env.sh" "$NIX_PREFIX/etc/nix/home-manager-termux.nix"
+      cp ${repoSrc}/home-manager/termux-integration.nix "$NIX_PREFIX/etc/nix/termux-integration.nix"
+      cp ${repoSrc}/home-manager/termux-packages.nix "$NIX_PREFIX/etc/nix/termux-packages.nix"
+      cp ${repoSrc}/home-manager/termux-bootstrap-packages.nix "$NIX_PREFIX/etc/nix/termux-bootstrap-packages.nix"
+      chmod 644 \
+        "$NIX_PREFIX/etc/nix/termux-nix-env.sh" \
+        "$NIX_PREFIX/etc/nix/home-manager-termux.nix" \
+        "$NIX_PREFIX/etc/nix/termux-integration.nix" \
+        "$NIX_PREFIX/etc/nix/termux-packages.nix" \
+        "$NIX_PREFIX/etc/nix/termux-bootstrap-packages.nix"
 
       cat > "$NIX_PREFIX/etc/nix/nix.conf" << 'EOF'
     build-users-group =
@@ -316,6 +324,9 @@ pkgs.testers.runNixOSTest {
         in
           assert hm.config.home.homeDirectory == "/data/data/com.termux/files/home";
           assert hm.config.systemd.user.startServices == false;
+          assert hm.config.termux.packages == [ ];
+          assert hm.config.termux.onActivation.cleanup == "none";
+          assert hm.config.termux.prefix == "/data/data/com.termux/files";
           assert builtins.isString hm.activationPackage.drvPath;
           "HM_BIONIC_EVAL_OK"
       ')

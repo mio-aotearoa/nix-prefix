@@ -108,9 +108,9 @@ jobs:
           nix build --print-build-logs "path:.#switch2-sd-card"
           nix build --print-build-logs "path:.#switch2-sd-card-ext4"
 
-  # Android APK: unfree SDK, long download. Manual or after the light jobs.
-  termux-apk:
-    name: termux-apk
+  # Android gvx APK: unfree SDK, long download. Manual or after the light jobs.
+  nix-gvx-apk:
+    name: nix-gvx-apk
     runs-on: ubuntu-latest
     needs: check
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
@@ -128,5 +128,5 @@ jobs:
           name: nix3a
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      - name: Build the Android APK
-        run: nix build --print-build-logs "path:.#termux-apk"
+      - name: Build the gvx Android APK
+        run: nix build --print-build-logs "path:.#nix-gvx-apk"

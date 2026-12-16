@@ -49,6 +49,13 @@ let
     )}
     chmod -R u+w $out
   '';
+
+  # Shared by prefix/rootless host shells (bootstrap + arm64-only; no gvx).
+  hostShellPatches = [
+    ./patches/termux-prefix/0002-bootstrap-aarch64-only.patch
+    ./patches/termux/0003-arm64-only.patch
+    ./patches/termux-prefix/0003-ndk-abi-arm64-only.patch
+  ];
 in
 {
   # Switch 2 launcher: no Arch overlay or KDE menu (the sixos guest ships its
@@ -62,11 +69,8 @@ in
     ];
   };
 
-  # Termux, reduced to a terminal emulator that runs the sixos guest in gvx,
-  # with Termux:API, Termux:GUI and Termux:X11 merged in as library modules of
-  # the one app (patches/termux-plugins). The plugins keep their own Java
-  # packages, so their code and the guest-side protocols stay as upstream
-  # wrote them. Application id n.n3a.
+  # gvx guest terminal: Termux:API/GUI/X11 merged in, sessions run in gvx.
+  # Application id nix3a.gvx (own APK, separate from rootless n.n3a).
   termux = pkgs.applyPatches {
     name = "termux-app-source";
     src = termux-merged;
@@ -75,17 +79,18 @@ in
     );
   };
 
-  # Rebuild-the-world own-app host: normal Termux (bootstrap kept), application
-  # id nix3a.prefix — installs beside n.n3a and com.termux. No gvx, no plugin merge.
+  # Rebuild-the-world own-app host: normal Termux + bootstrap, id nix3a.prefix.
   termux-prefix = pkgs.applyPatches {
     name = "termux-prefix-app-source";
     src = termux-app;
-    patches = [
-      ./patches/termux-prefix/0001-own-application-id.patch
-      ./patches/termux-prefix/0002-bootstrap-aarch64-only.patch
-      ./patches/termux/0003-arm64-only.patch
-      ./patches/termux-prefix/0003-ndk-abi-arm64-only.patch
-    ];
+    patches = [ ./patches/termux-prefix/0001-own-application-id.patch ] ++ hostShellPatches;
+  };
+
+  # nix-rootless own-app host: normal Termux + bootstrap, short id n.n3a.
+  termux-rootless = pkgs.applyPatches {
+    name = "termux-rootless-app-source";
+    src = termux-app;
+    patches = [ ./patches/termux-rootless/0001-own-application-id.patch ] ++ hostShellPatches;
   };
 
   # The plugins copied into the patched Termux tree, before the patches that

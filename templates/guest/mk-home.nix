@@ -1,6 +1,9 @@
 # Build a standalone home-manager generation for the guest's CPU (`pkgs`),
 # `platform` and `user`. Modules see both as module arguments (specialArgs).
-{ home-manager }:
+{
+  home-manager,
+  extraModules ? [ ],
+}:
 pkgs:
 {
   platform,
@@ -29,5 +32,6 @@ home-manager.lib.homeManagerConfiguration {
     ./home-android.nix
     ./home-switch2.nix
     ./home-prefix.nix
-  ];
+  ]
+  ++ extraModules;
 }

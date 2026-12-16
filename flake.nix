@@ -90,7 +90,8 @@
       flake = false;
     };
     # Android backend: Nix in the app home without root, userns or proot.
-    # Short app id (n.n3a) keeps /data/data/... paths short enough to patch.
+    # Rootless own-app id n.n3a keeps /data/data/... paths short enough to patch;
+    # gvx uses nix3a.gvx and prefix uses nix3a.prefix (separate APKs).
     nix-rootless.url = "git+https://tangled.org/superkenvery.tngl.sh/nix-rootless?rev=5a067839f7c15236f8ff5ca718d311260a48632c";
     # Prefixed-store tracks that rebuild the world (Bionic Termux + rootless iOS).
     # Not a github: fetch: keep the in-tree copy (see AGENTS.md / applyPatches).
@@ -138,7 +139,7 @@
       # Two kinds of platform:
       #   cachePlatforms   — /nix/store + cache.nixos.org (no world rebuild)
       #   rebuildPlatforms — nix-prefix custom storeDir (Bionic Termux / iOS / nix3a.prefix)
-      # Android rootless uses n.n3a; android-prefix-app uses a separate APK id nix3a.prefix.
+      # Own-app APK ids: nix3a.gvx (gvx), n.n3a (rootless), nix3a.prefix (rebuild).
       # "android" / "android-rootless" / "android-prefix" / "prefix" are shorthands.
       cachePlatforms = [
         "android-gvx"
@@ -355,6 +356,12 @@
       serviceTests = forHosts (pkgs: import ./service-check.nix { inherit pkgs mkGuest; });
     in
     {
+      # Home Manager modules re-exported from nix-prefix (Termux apt + prefix env).
+      homeManagerModules = {
+        termux = nix-prefix.homeManagerModules.termux;
+        termuxPackages = nix-prefix.homeManagerModules.termuxPackages;
+      };
+
       lib = {
         inherit
           mkGuest
@@ -435,11 +442,53 @@
               nx2linux-source
               termux-source
               termux-merged-source
+              termux-prefix-source
+              termux-rootless-source
               gvx-source
               linuxrunner-source
               kernarium-source
               ;
           };
+          platforms = import ./platform-check.nix {
+            inherit
+              pkgs
+              nixpkgs
+              mkGuest
+              bridgePackages
+              allPlatforms
+              cachePlatforms
+              rebuildPlatforms
+              expandPlatforms
+              ;
+            termuxGvxSource = packages.termux-source;
+            termuxRootlessSource = packages.termux-rootless-source;
+            termuxPrefixSource = packages.termux-prefix-source;
+            homeAndroidNix = ./templates/guest/home-android.nix;
+            homePrefixNix = ./templates/guest/home-prefix.nix;
+            termuxHmModule = ./nix-prefix/home-manager/termux.nix;
+            termuxPackagesNix = ./nix-prefix/home-manager/termux-packages.nix;
+            termuxBootstrapPackagesNix = ./nix-prefix/home-manager/termux-bootstrap-packages.nix;
+          };
+          # Baked NIX_ROOTLESS_HOME for both Android rootless installers.
+          rootless-installers =
+            let
+              fake = pkgs.writeText "fake-rootless-upstream" ''
+                #!/bin/sh
+                echo "home=''${NIX_ROOTLESS_HOME:-unset}"
+              '';
+              wrap = import ./nix-rootless-android.nix {
+                inherit pkgs;
+                upstreamInstaller = fake;
+              };
+            in
+            pkgs.runCommand "rootless-installers-check" { } ''
+              set -eu
+              grep -F "NIX_ROOTLESS_HOME='/data/data/com.termux/files/n'" ${wrap.termux}
+              grep -F "NIX_ROOTLESS_HOME='/data/data/n.n3a/files/n'" ${wrap.app}
+              grep -F 'stock Termux (com.termux)' ${wrap.termux}
+              grep -F 'nix-rootless app (n.n3a)' ${wrap.app}
+              touch "$out"
+            '';
         in
         {
           services = tests.check;
@@ -459,47 +508,15 @@
             bash -n ${plainTree}/usr/bin/init
             touch $out
           '';
-          # gvx gets the bridge (`am`); rootless and switch2 do not.
-          # Proves mkTargets builds a distinct guest per Android backend.
-          android-platforms =
-            let
-              aarch64 = nixpkgs.legacyPackages.aarch64-linux;
-              switch2Tree =
-                (import ./guest-image.nix {
-                  inherit pkgs;
-                  guest = mkGuest aarch64 { platform = "switch2"; };
-                }).tree;
-              gvxTree =
-                (import ./guest-image.nix {
-                  inherit pkgs;
-                  guest = mkGuest aarch64 {
-                    platform = "android-gvx";
-                    extraPackages = bridgePackages aarch64;
-                  };
-                }).tree;
-              rootlessTermuxTree =
-                (import ./guest-image.nix {
-                  inherit pkgs;
-                  guest = mkGuest aarch64 { platform = "android-rootless-termux"; };
-                }).tree;
-              rootlessAppTree =
-                (import ./guest-image.nix {
-                  inherit pkgs;
-                  guest = mkGuest aarch64 { platform = "android-rootless-app"; };
-                }).tree;
-            in
-            pkgs.runCommand "android-platforms-check" { } ''
-              test -x ${gvxTree}/usr/bin/am
-              test -x ${gvxTree}/usr/bin/termux-x11
-              test ! -e ${rootlessTermuxTree}/usr/bin/am
-              test ! -e ${rootlessTermuxTree}/usr/bin/termux-x11
-              test ! -e ${rootlessAppTree}/usr/bin/am
-              test ! -e ${rootlessAppTree}/usr/bin/termux-x11
-              test ! -e ${switch2Tree}/usr/bin/am
-              test ! -e ${switch2Tree}/usr/bin/termux-x11
-              touch $out
-            '';
-
+          # All lib.allPlatforms guests, path budgets, APK ids, expand shorthands.
+          inherit platforms;
+          # Back-compat name for the older Android-only bridge check.
+          android-platforms = platforms;
+          inherit rootless-installers;
+          # Stub Termux pkg/apt: managed vs bootstrap vs foreign cleanup.
+          termux-packages-unit = import ./nix-prefix/tests/termux-packages-unit.nix {
+            inherit pkgs;
+          };
         }
         // sources
       ) serviceTests;

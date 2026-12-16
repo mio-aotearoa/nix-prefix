@@ -47,6 +47,21 @@ The Stage-2 build can exceed the standard GitHub-hosted Linux runner's 14 GB SSD
 nix build .#checks.x86_64-linux.vm-test -L
 ```
 
+### Termux apt (`termux.packages`) tests
+
+- **Unit (sandbox):** [`tests/termux-packages-unit.nix`](../tests/termux-packages-unit.nix) stubs `pkg` / `apt` / `dpkg-query` / `apt-mark` against the bootstrap package list and checks install, baseline snapshot, managed uninstall, and that bootstrap/foreign packages are never removed.
+
+  ```bash
+  nix build .#checks.x86_64-linux.termux-packages-unit -L
+  ```
+
+- **Integration (Docker):** Termux publishes [`termux/termux-docker`](https://github.com/termux/termux-docker) images with a real apt prefix. Needs a Docker daemon, `--privileged`, and `/entrypoint.sh` (pkg refuses root):
+
+  ```bash
+  nix run .#termux-packages-docker-test
+  # or: ./tests/termux-packages-docker.sh
+  ```
+
 1. **dramforever Stage 1 → Stage 2:** Verifies compiled-in `store-dir`, `localstatedir`, `log-dir`, `sysconfdir` in `nixStage1`, genuine builds directly into `/data/data/com.termux/files/nix/store` (zero `patchelf`!), `nix-store --verify --check-contents`, and `bootstrap.nix`'s strict `builtins.storeDir == "/data/data/com.termux/files/nix/store"` Stage-2 invariant.
 2. **Android Bionic + Fixed `armv8.2-a` ISA:** Verifies a real cross-compiled `aarch64-unknown-linux-android` (`armv8.2-a`) binary uses `/system/bin/linker64` and `libc.so` (zero glibc), verifies `platforms.nix` fixes `aarch64` to Bionic + `armv8.2-a`, and verifies `home-manager/termux.nix` evaluates cleanly under Bionic.
 3. **Home Manager on Termux:** Verifies `termux-home-manager-init`, Termux-patched `home-manager`, and real generation 1 → generation 2 activation under `/data/data/com.termux/files/home` (dotfiles, `~/.bashrc`, `~/.config/git/config`, `hm-session-vars.sh`, `~/.nix-profile/bin/termux-greet`, and `home-manager generations`).

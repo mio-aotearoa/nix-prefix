@@ -1,5 +1,5 @@
 # Android home-manager config (cache platforms):
-#   android-gvx                 gvx + Termux plugins (bridge, X11) in n.n3a
+#   android-gvx                 gvx + Termux plugins (bridge, X11) in nix3a.gvx
 #   android-rootless-termux     nix-rootless inside stock Termux
 #   android-rootless-app        nix-rootless inside the short-id n.n3a app
 {
@@ -20,7 +20,8 @@
       };
 
       home.file.".config/nix3a/android".text = ''
-        Android guest tips (gvx backend, app id n.n3a):
+        Android guest tips (gvx backend, app id nix3a.gvx):
+          Host APK: nix build 'path:.#nix-gvx-apk'
           termux-battery-status
           termux-toast hello
           termux-x11   # then: xeyes
@@ -30,6 +31,13 @@
     })
 
     (lib.mkIf (platform == "android-rootless-termux") {
+      # Declarative Termux apt (like nix-darwin homebrew.brews), via
+      # nix3a.homeManagerModules.termuxPackages:
+      #   termux.packages = [ "git" "openssh" ];
+      #   termux.onActivation.cleanup = "uninstall";
+      #   termux.onActivation.autoremove = true;  # drop unused auto deps
+      # Bootstrap zip pkgs are protected (apt shows them all as "manual").
+
       home.file.".config/nix3a/android".text = ''
         Android nix-rootless on Termux (com.termux):
           Host: nix build 'path:.#nix-rootless-termux-installer'
@@ -39,17 +47,19 @@
           under Termux is too long for path patching (46 > 43).
           Reuses cache.nixos.org. No gvx / guest-bridge.
             nix3a-update   # after setting NIX3A_FLAKE
+          Apt packages: set termux.packages = [ "git" /* … */ ]; in home-manager
+          (optional termux.onActivation.cleanup = "uninstall").
       '';
     })
 
     (lib.mkIf (platform == "android-rootless-app") {
       home.file.".config/nix3a/android".text = ''
-        Android nix-rootless in the nix3a app (application id n.n3a):
-          Host: nix build 'path:.#nix-rootless-app-installer'
-          On device (failsafe /system/bin/sh or a rootless session):
-            sh nix-rootless-app-install.sh
+        Android nix-rootless in its own app (application id n.n3a):
+          Host APK: nix build 'path:.#nix-rootless-apk'
+          Installer: nix build 'path:.#nix-rootless-app-installer'
+          On device: sh nix-rootless-app-install.sh
           Then: . /data/data/n.n3a/files/n/activate
-          Prefix is baked in (/data/data/n.n3a/files/n).
+          Prefix is baked in (/data/data/n.n3a/files/n). Distinct from nix3a.gvx.
           Reuses cache.nixos.org. No bridge.
             nix3a-update   # after setting NIX3A_FLAKE
       '';

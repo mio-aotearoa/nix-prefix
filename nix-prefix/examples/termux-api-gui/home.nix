@@ -30,5 +30,9 @@ in
   termux.api.enable = true;
   termux.gui.enable = true;
 
+  # Termux apt packages (like nix-darwin homebrew.brews).
+  # termux.packages = [ "git" "openssh" ];
+  # termux.onActivation.cleanup = "uninstall";
+
   home.packages = [ phoneBattery ];
 }

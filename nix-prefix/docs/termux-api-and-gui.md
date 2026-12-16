@@ -8,6 +8,9 @@ package and it must keep the Termux signing key.
 
 ## What the module does
 
+`home-manager/termux.nix` also manages Termux apt packages via `termux.packages`
+(see [`architecture.md`](architecture.md)), like nix-darwin's `homebrew.brews`.
+
 `home-manager/termux.nix` adds the `termux.api` and `termux.gui` options. Both
 are true by default.
 

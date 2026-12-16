@@ -331,7 +331,7 @@ index 0000000..5ea915d
 +    private final class Channel {
 +        final String id = randomHex(8);
 +        final String extra;
-+        final String hostSocketName = "n.n3a.b." + randomHex(8);
++        final String hostSocketName = "nix3a.gvx.b." + randomHex(8);
 +        final LocalServerSocket local;
 +        final CountDownLatch attached = new CountDownLatch(1);
 +        volatile Socket tcp;

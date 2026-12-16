@@ -212,9 +212,13 @@ let
         };
 
         home.packages = [
-          # Add packages or custom scripts here, e.g.:
+          # Add Nix packages or custom scripts here, e.g.:
           # (pkgs.writeShellScriptBin "hello-termux" "echo Hello from Home Manager on Termux!")
         ];
+
+        # Termux apt packages (like nix-darwin homebrew.brews):
+        # termux.packages = [ "git" "openssh" ];
+        # termux.onActivation.cleanup = "uninstall";
       }
       HOMENIX
         echo "Wrote $HM_DIR/home.nix"
@@ -495,6 +499,10 @@ let
         chmod 644 "$CONF_DIR/home-manager-termux.nix"
         cp ./termux-integration.nix "$CONF_DIR/termux-integration.nix"
         chmod 644 "$CONF_DIR/termux-integration.nix"
+        cp ./termux-packages.nix "$CONF_DIR/termux-packages.nix"
+        chmod 644 "$CONF_DIR/termux-packages.nix"
+        cp ./termux-bootstrap-packages.nix "$CONF_DIR/termux-bootstrap-packages.nix"
+        chmod 644 "$CONF_DIR/termux-bootstrap-packages.nix"
 
         echo "Initializing Nix database..."
         export NIX_STORE_DIR="$STORE_DIR"
@@ -546,6 +554,12 @@ let
       hmTermuxIntegrationModule = pkgs.writeText "termux-integration.nix" (
         builtins.readFile ./home-manager/termux-integration.nix
       );
+      hmTermuxPackagesModule = pkgs.writeText "termux-packages.nix" (
+        builtins.readFile ./home-manager/termux-packages.nix
+      );
+      hmTermuxBootstrapPackages = pkgs.writeText "termux-bootstrap-packages.nix" (
+        builtins.readFile ./home-manager/termux-bootstrap-packages.nix
+      );
 
       # Enforce dramforever's pure Stage-2 invariant: installer tarballs MUST be
       # built with builtins.storeDir == /data/data/com.termux/files/nix/store
@@ -585,6 +599,8 @@ let
             cp ${envScript} termux-nix-env.sh
             cp ${hmTermuxModule} home-manager-termux.nix
             cp ${hmTermuxIntegrationModule} termux-integration.nix
+            cp ${hmTermuxPackagesModule} termux-packages.nix
+            cp ${hmTermuxBootstrapPackages} termux-bootstrap-packages.nix
 
             cat > README.txt << EOF
             Nix + Home Manager Pure Stage-2 Installer for Termux (${variantTag})

@@ -158,7 +158,7 @@ let
       tree = androidGvxPackages.root-tree;
     }
   );
-  termuxApk = lib.optionalAttrs (want "android-gvx") (
+  nixGvxApk = lib.optionalAttrs (want "android-gvx") (
     import ./termux-apk.nix {
       inherit pkgs androidPkgs rungvx;
       source = sources.termux;
@@ -170,6 +170,13 @@ let
     import ./termux-prefix-apk.nix {
       inherit pkgs androidPkgs;
       source = sources.termux-prefix;
+    }
+  );
+  # nix-rootless own-app shell (n.n3a); short id for path patching.
+  nixRootlessApk = lib.optionalAttrs (want "android-rootless-app") (
+    import ./termux-rootless-apk.nix {
+      inherit pkgs androidPkgs;
+      source = sources.termux-rootless;
     }
   );
 
@@ -220,6 +227,7 @@ in
     termux-source = sources.termux;
     termux-merged-source = sources.termux-merged;
     termux-prefix-source = sources.termux-prefix;
+    termux-rootless-source = sources.termux-rootless;
     gvx-source = sources.gvx;
     linuxrunner-source = sources.linuxrunner;
     kernarium-source = sources.kernarium;
@@ -260,12 +268,18 @@ in
     // windows
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "switch2") switch2.perGuest
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-gvx") {
-      # gvx guest (full Linux userland in the app, id n.n3a).
-      termux-apk = termuxApk;
+      # gvx guest terminal (id nix3a.gvx).
+      nix-gvx-apk = nixGvxApk;
+      # Alias kept for CI / older docs.
+      termux-apk = nixGvxApk;
     }
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-prefix-app") {
-      # Rebuild-the-world host shell (id nix3a.prefix); install nix-prefix into …/files/nix.
+      # Rebuild-the-world host shell (id nix3a.prefix).
       nix-prefix-apk = nixPrefixApk;
+    }
+    // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isx86_64 && want "android-rootless-app") {
+      # nix-rootless host shell (id n.n3a); then run nix-rootless-app-installer.
+      nix-rootless-apk = nixRootlessApk;
     }
     //
       lib.optionalAttrs

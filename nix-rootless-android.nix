@@ -75,7 +75,7 @@ in
   app = mkInstaller {
     pname = "nix-rootless-app-install.sh";
     home = "/data/data/n.n3a/files/n";
-    label = "nix3a app (n.n3a)";
+    label = "nix-rootless app (n.n3a)";
     requireDir = "/data/data/n.n3a/files";
   };
 }

@@ -10,6 +10,12 @@
 {
   config = lib.mkMerge [
     (lib.mkIf (platform == "android-prefix-termux") {
+      # Declarative Termux apt (like nix-darwin homebrew.brews):
+      #   termux.packages = [ "git" "openssh" ];
+      #   termux.onActivation.cleanup = "uninstall";
+      #   termux.onActivation.autoremove = true;
+      # Bootstrap zip pkgs are protected (apt shows them all as "manual").
+
       home.file.".config/nix3a/android-prefix".text = ''
         Android prefixed Nix on Termux (rebuild the world):
           Store: /data/data/com.termux/files/nix/store
@@ -20,6 +26,7 @@
             . /data/data/com.termux/files/nix/etc/nix/termux-nix-env.sh
             nix --version
           Home Manager: nix-prefix.homeManagerModules.termux
+          Apt packages: termux.packages = [ "git" /* … */ ]; (pkg/apt on activation)
           Fixed aarch64 ISA: armv8.2-a
       '';
     })
@@ -28,7 +35,7 @@
       home.file.".config/nix3a/android-prefix".text = ''
         Android prefixed Nix in the nix3a-prefix app (rebuild the world):
           Host APK: nix build 'path:.#nix-prefix-apk'  # application id nix3a.prefix
-          Distinct from gvx/rootless n.n3a and stock com.termux.
+          Distinct from nix3a.gvx, rootless n.n3a, and stock com.termux.
           Store: /data/data/nix3a.prefix/files/nix/store
           No cache.nixos.org path reuse (custom storeDir + Bionic).
           Stage tooling: nix-prefix-stage1 / bionic-hello; Stage-2 must use
