@@ -56,8 +56,8 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: |
           set -eu
-          if [ -w /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns >/dev/null
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
       - name: init as PID 1 (sixos and plain)
