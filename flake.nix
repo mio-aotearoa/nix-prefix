@@ -600,11 +600,6 @@
             inherit pkgs;
             home-managerSrc = home-manager.outPath;
           };
-          # QEMU/KVM: HM activation as Termux user with stub pkg/apt.
-          termux-packages-vm = import ./nix-prefix/tests/termux-packages-vm.nix {
-            inherit pkgs;
-            home-managerSrc = home-manager.outPath;
-          };
           # Stub Termux runit (sv-enable / sv-disable).
           termux-services-unit = import ./nix-prefix/tests/termux-services-unit.nix {
             inherit pkgs;
@@ -612,6 +607,13 @@
           };
         }
         // sources
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          # The hosted ARM runner lacks KVM. Run the VM test on hosted x86_64.
+          termux-packages-vm = import ./nix-prefix/tests/termux-packages-vm.nix {
+            inherit pkgs;
+            home-managerSrc = home-manager.outPath;
+          };
+        }
       ) serviceTests;
       apps = lib.mapAttrs (_: tests: {
         test-services = {
