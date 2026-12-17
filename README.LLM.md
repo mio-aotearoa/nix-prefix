@@ -83,6 +83,20 @@ Own-app ids (each track is its own APK): **`nix3a.gvx`** (gvx guest), **`n.n3a`*
 
 Shorthands: `android`, `android-rootless`, `android-prefix`, `prefix` (see Targets table). In the guest, `nix` works after store registration (gvx), after `. …/activate` (rootless), or after the prefixed activate script (prefix). `nix3a-update` rebuilds from `NIX3A_FLAKE` (or `~/.config/nix3a/flake`).
 
+### Install rootless Nix in Termux
+
+Run these commands inside stock Termux (`com.termux`) on an arm64 Android device.
+
+```sh
+curl -fL -o nix-rootless-termux-install.sh \
+  https://github.com/mio-aotearoa/nix3a/releases/download/nightly-rootless-termux/nix-rootless-termux-install.sh &&
+  sh nix-rootless-termux-install.sh &&
+  . /data/data/com.termux/files/n/activate
+```
+
+To upgrade, download the latest installer from the same URL and run
+`sh nix-rootless-termux-install.sh --upgrade`.
+
 Stock Termux platforms (`android-rootless-termux`, `android-prefix-termux`) wire `termuxPackages` + `termuxServices` so Home Manager can manage Termux apt like nix-darwin Homebrew and Termux runit ([`termux-services`](https://github.com/termux/termux-services)): `termux.packages = [ "git" "openssh" ];` with optional `termux.onActivation.cleanup = "uninstall"` / `autoremove`, plus `termux.services.enable = true;` and `termux.services.services.sshd.enable = true;`. Apt cleanup never touches the bootstrap tarball closure (`termux-bootstrap-packages.nix`, 79 pkgs in the pinned zip) or a first-run baseline snapshot—bootstrap packages all look "manual" to apt. Prefixed Nix users get both via `nix-prefix.homeManagerModules.termux`. Consume `nixpkgs` / `home-manager` only as flake inputs (root + `nix-prefix` + guest template); `termux-home-manager-init` always writes a flake — no NIX_PATH / channel mode.
 
 Tests: `checks.*.termux-packages-unit` (stub pkg/apt); `checks.*.termux-packages-vm` (QEMU/KVM, HM activation as `u0_a100`); `checks.*.termux-services-unit` (stub `sv-enable`); live apt via [`termux/termux-docker`](https://github.com/termux/termux-docker) with `nix run path:./nix-prefix#termux-packages-docker-test` (Docker + `--privileged` + `/entrypoint.sh`).
