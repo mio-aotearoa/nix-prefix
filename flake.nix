@@ -463,7 +463,6 @@
           platforms = import ./platform-check.nix {
             inherit
               pkgs
-              nixpkgs
               mkGuest
               bridgePackages
               allPlatforms

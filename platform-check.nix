@@ -1,6 +1,5 @@
 {
   pkgs,
-  nixpkgs,
   mkGuest,
   bridgePackages,
   termuxGvxSource,
@@ -20,40 +19,40 @@
 # Unit checks for every lib.allPlatforms entry and Android own-app invariants.
 let
   inherit (pkgs) lib;
-  aarch64 = nixpkgs.legacyPackages.aarch64-linux;
-  x86_64 = nixpkgs.legacyPackages.x86_64-linux;
 
   treeFor =
     {
       platform,
-      cpu ? aarch64,
       extraPackages ? [ ],
     }:
     (import ./guest-image.nix {
       inherit pkgs;
-      guest = mkGuest cpu {
+      guest = mkGuest pkgs {
         inherit platform extraPackages;
       };
     }).tree;
 
-  trees = {
-    switch2 = treeFor { platform = "switch2"; };
-    android-gvx = treeFor {
-      platform = "android-gvx";
-      extraPackages = bridgePackages aarch64;
+  # Each runner checks the guest trees it can build natively.
+  hasArmGuests = pkgs.stdenv.hostPlatform.isAarch64;
+  trees =
+    lib.optionalAttrs hasArmGuests {
+      switch2 = treeFor { platform = "switch2"; };
+      android-gvx = treeFor {
+        platform = "android-gvx";
+        extraPackages = bridgePackages pkgs;
+      };
+      android-rootless-termux = treeFor { platform = "android-rootless-termux"; };
+      android-rootless-app = treeFor { platform = "android-rootless-app"; };
+      android-prefix-termux = treeFor { platform = "android-prefix-termux"; };
+      android-prefix-app = treeFor { platform = "android-prefix-app"; };
+      ios = treeFor { platform = "ios"; };
+      ios-prefix = treeFor { platform = "ios-prefix"; };
+    }
+    // {
+      windows = treeFor { platform = "windows"; };
     };
-    android-rootless-termux = treeFor { platform = "android-rootless-termux"; };
-    android-rootless-app = treeFor { platform = "android-rootless-app"; };
-    android-prefix-termux = treeFor { platform = "android-prefix-termux"; };
-    android-prefix-app = treeFor { platform = "android-prefix-app"; };
-    ios = treeFor { platform = "ios"; };
-    ios-prefix = treeFor { platform = "ios-prefix"; };
-    windows-amd64 = treeFor {
-      platform = "windows";
-      cpu = x86_64;
-    };
-    windows-arm64 = treeFor { platform = "windows"; };
-  };
+  treePaths = lib.escapeShellArgs (lib.attrValues trees);
+  treesWithoutBridge = lib.escapeShellArgs (lib.attrValues (removeAttrs trees [ "android-gvx" ]));
 
   rootlessHomes = {
     termux = "/data/data/com.termux/files/n";
@@ -121,35 +120,18 @@ pkgs.runCommand "platforms-check"
     PY
 
     echo "== guest trees: bridge only on android-gvx =="
-    test -x ${trees.android-gvx}/usr/bin/am
-    test -x ${trees.android-gvx}/usr/bin/termux-x11
-    for t in \
-      ${trees.android-rootless-termux} \
-      ${trees.android-rootless-app} \
-      ${trees.android-prefix-termux} \
-      ${trees.android-prefix-app} \
-      ${trees.switch2} \
-      ${trees.ios} \
-      ${trees.ios-prefix} \
-      ${trees.windows-amd64} \
-      ${trees.windows-arm64}
+    ${lib.optionalString hasArmGuests ''
+      test -x ${trees.android-gvx}/usr/bin/am
+      test -x ${trees.android-gvx}/usr/bin/termux-x11
+    ''}
+    for t in ${treesWithoutBridge}
     do
       test ! -e "$t/usr/bin/am"
       test ! -e "$t/usr/bin/termux-x11"
     done
 
     echo "== guest trees: every platform has a shell =="
-    for t in \
-      ${trees.android-gvx} \
-      ${trees.android-rootless-termux} \
-      ${trees.android-rootless-app} \
-      ${trees.android-prefix-termux} \
-      ${trees.android-prefix-app} \
-      ${trees.switch2} \
-      ${trees.ios} \
-      ${trees.ios-prefix} \
-      ${trees.windows-amd64} \
-      ${trees.windows-arm64}
+    for t in ${treePaths}
     do
       test -x "$t/usr/bin/bash"
     done
