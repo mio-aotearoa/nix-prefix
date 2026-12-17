@@ -113,12 +113,12 @@ in
             ''
           ]
           ++ lib.optional (user'.name == "root" && userSetup != "") userIndented
-          ++ [
+          ++ lib.optionals (user'.name != "root" && userSetup != "") [
             ''
               elif [ "$(id -un)" = "''${NIX3A_USER:-root}" ]; then
             ''
+            userIndented
           ]
-          ++ lib.optional (user'.name != "root" && userSetup != "") userIndented
           ++ [
             ''
                   fi
