@@ -488,6 +488,7 @@
                 set -eu
                 mkdir -p "''${NIX_ROOTLESS_HOME}/bin"
                 printf '%s\n' "home=''${NIX_ROOTLESS_HOME:-unset}" > "''${NIX_ROOTLESS_HOME}/bin/probe"
+                printf '%s\n' "preload=''${LD_PRELOAD:-unset}" > "''${NIX_ROOTLESS_HOME}/bin/preload"
                 printf '%s\n' 'echo activated' > "''${NIX_ROOTLESS_HOME}/activate"
                 echo "fake-upstream args:$*"
               '';
@@ -519,6 +520,8 @@
                   pkgs.gnugrep
                   pkgs.bash
                   pkgs.python3
+                  pkgs.stdenv.cc
+                  pkgs.patchelf
                 ];
               }
               ''
@@ -530,13 +533,43 @@
                 grep -F 'homeManagerModules.termuxPackages' ${wrap.termux}
                 grep -F 'termux.services.enable' ${wrap.termux}
 
+                echo "== regression: Termux Bionic LD_PRELOAD =="
+                # Simulate Termux's preload shim: a Bionic-style library whose
+                # DT_NEEDED is libc.so. glibc's loader then resolves libc.so
+                # against a glibc lib dir and hits the non-ELF linker script,
+                # exactly like the reported "invalid ELF header" failure.
+                mkdir -p termux-preload/lib
+                printf 'int nix3a_preload_dummy(void) { return 0; }\n' > termux-preload/preload.c
+                $CC -shared -fPIC termux-preload/preload.c -o termux-preload/libtermux-exec-ld-preload.so
+                patchelf --add-needed libc.so termux-preload/libtermux-exec-ld-preload.so
+                {
+                  echo '/* GNU ld script'
+                  echo '   Use the shared library, but some functions are only in'
+                  echo '   the static library, so try that secondarily.  */'
+                  echo 'OUTPUT_FORMAT(elf64-littleaarch64)'
+                  echo 'GROUP ( /nix/store/00000000000000000000000000000000-glibc-2.40-218/lib/libc.so.6 /nix/store/00000000000000000000000000000000-glibc-2.40-218/lib/libc_nonshared.a AS_NEEDED ( /nix/store/00000000000000000000000000000000-glibc-2.40-218/lib/ld-linux-aarch64.so.1 ) )'
+                } > termux-preload/lib/libc.so
+                FAKE_PRELOAD="$PWD/termux-preload/libtermux-exec-ld-preload.so"
+                FAKE_PRELOAD_LIBS="$PWD/termux-preload/lib"
+                PROBE="${pkgs.coreutils}/bin/true"
+                if LD_PRELOAD="$FAKE_PRELOAD" LD_LIBRARY_PATH="$FAKE_PRELOAD_LIBS" "$PROBE" 2>preload-error; then
+                  echo "expected simulated Termux preload to fail" >&2
+                  exit 1
+                fi
+                grep -F 'invalid ELF header' preload-error
+
                 echo "== functional: termux wrapper =="
                 mkdir -p /tmp/nix3a-rl-termux
                 export HOME=$(mktemp -d)
-                ${testTermux} | tee termux-out
+                LD_PRELOAD="$FAKE_PRELOAD" LD_LIBRARY_PATH="$FAKE_PRELOAD_LIBS" ${testTermux} 2>/dev/null | tee termux-out
                 grep -F 'home=/tmp/nix3a-rl-termux/n' /tmp/nix3a-rl-termux/n/bin/probe
+                grep -F 'preload=unset' /tmp/nix3a-rl-termux/n/bin/preload
+                grep -F 'shimbin' /tmp/nix3a-rl-termux/n/activate
                 grep -F 'post-install-ok' termux-out
                 grep -Fq '/tmp/nix3a-rl-termux/n/activate' "$HOME/.bashrc"
+                # Termux LD_PRELOAD stays set; Nix commands are wrapped instead.
+                test -x /tmp/nix3a-rl-termux/n/shim-exec
+                test -x /tmp/nix3a-rl-termux/n/sync-shims
                 ${testTermux} --upgrade | tee termux-up
                 grep -F 'fake-upstream args:--upgrade' termux-up
                 if ${testTermux} --nope; then echo "expected usage failure" >&2; exit 1; fi
@@ -544,8 +577,12 @@
                 echo "== functional: app wrapper =="
                 mkdir -p /tmp/nix3a-rl-app
                 export HOME=$(mktemp -d)
-                ${testApp} | tee app-out
+                LD_PRELOAD="$FAKE_PRELOAD" LD_LIBRARY_PATH="$FAKE_PRELOAD_LIBS" ${testApp} 2>/dev/null | tee app-out
                 grep -F 'home=/tmp/nix3a-rl-app/n' /tmp/nix3a-rl-app/n/bin/probe
+                grep -F 'preload=unset' /tmp/nix3a-rl-app/n/bin/preload
+                grep -F 'shimbin' /tmp/nix3a-rl-app/n/activate
+                test -x /tmp/nix3a-rl-app/n/shim-exec
+                test -x /tmp/nix3a-rl-app/n/sync-shims
                 grep -Fq '/tmp/nix3a-rl-app/n/activate' "$HOME/.bashrc"
 
                 echo "== release installers: payload offset =="
@@ -558,8 +595,10 @@
                 ]:
                     data = path.read_bytes()
                     first = data.find(b"#!/bin/sh")
-                    second = data.find(b"#!/bin/sh", first + 1)
-                    assert second > first, label
+                    tail_marker = data.find(b"tail -n +")
+                    assert tail_marker > first, label
+                    second = data.rfind(b"#!/bin/sh")
+                    assert second > tail_marker, label
                     header_lines = data[:second].count(b"\n")
                     # tail -n +N uses 1-based line numbers; payload starts at header_lines+1.
                     import re
