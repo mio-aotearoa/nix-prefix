@@ -7,6 +7,8 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
 # shellcheck disable=SC1091
 [ -r /etc/nix3a/user ] && . /etc/nix3a/user
 NIX3A_USER=${NIX3A_USER:-root}
+NIX3A_UID=${NIX3A_UID:-0}
+NIX3A_GID=${NIX3A_GID:-0}
 NIX3A_HOME=${NIX3A_HOME:-/root}
 export HOME=/root LANG=en_US.UTF-8 USER=root LOGNAME=root
 
@@ -32,13 +34,18 @@ trap 'six-guest stop || true; sync; echo b >/proc/sysrq-trigger' INT
 # The services' own failures must not stop the console from coming up.
 six-guest start || echo "init: guest services failed to start; see /run/six-guest/services.log" >&2
 
+login=(/usr/bin/bash -l)
+if [ "$NIX3A_USER" != root ]; then
+  login=(setpriv --reuid "$NIX3A_UID" --regid "$NIX3A_GID" --init-groups --reset-env "${login[@]}")
+fi
+cd "$NIX3A_HOME" || cd /
+
 while :; do
   started=$SECONDS
   # A fresh session each time, so exiting the shell logs in again. The shell
   # runs in the background and init waits for it: bash only runs a trap
   # (TERM, power off) between commands, never while a foreground one runs.
-  # su - picks up /etc/profile (and home-manager) as the guest user.
-  setsid -w -c su - "$NIX3A_USER" <&0 &
+  setsid -w -c "${login[@]}" <&0 &
   shell=$!
   while kill -0 "$shell" 2>/dev/null; do
     wait "$shell" || true

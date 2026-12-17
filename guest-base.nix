@@ -6,7 +6,7 @@
 # The guest is single-user, but that user need not be root. `mkUser` fills in
 # defaults; root stays in passwd for PID 1 and image ownership. Interactive
 # sessions drop to the configured user when hosts start a root shell (gvx,
-# profile auto-su) or when init opens the console.
+# profile login) or when init opens the console.
 let
   inherit (pkgs) lib;
 
@@ -108,7 +108,8 @@ in
               if [ "''${NIX3A_USER:-root}" != root ]; then
                 # Hosts that start a root shell (gvx, many launchers) land
                 # in the configured single user.
-                exec su - "''${NIX3A_USER}"
+                cd "$NIX3A_HOME" || cd /
+                exec setpriv --reuid "$NIX3A_UID" --regid "$NIX3A_GID" --init-groups --reset-env /usr/bin/bash -l
               fi
             ''
           ]
